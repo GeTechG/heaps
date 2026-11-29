@@ -8,7 +8,7 @@ class WindowDisposeTest {
 	}
 	static function count(t : Dynamic) : Int return js.Syntax.code("{0}.count()", t);
 	static function types(t : Dynamic) : String return js.Syntax.code("{0}.types()", t);
-	static function fire(t : Dynamic, type : String) js.Syntax.code("{0}.fire({1})", t, type);
+	static function fire(t : Dynamic, type : String, data = "") js.Syntax.code("{0}.fire({1}, {2})", t, type, data);
 	static function newCanvas() : Dynamic return js.Syntax.code("new Target('canvas')");
 
 	static function eventsOf(w : hxd.Window) {
@@ -105,6 +105,56 @@ class WindowDisposeTest {
 		check("blur sends EFocusLost", g2.length == 2 && g2[1] == EFocusLost, g2);
 		f.dispose();
 
+		// A custom canvas may belong to a different document than the script.
+		for( global in [false, true] ) {
+			var foreign : Dynamic = js.Syntax.code("makeWindow()");
+			var doc : Dynamic = foreign.document;
+			var cv : Dynamic = newCanvas();
+			cv.ownerDocument = doc;
+			var w = new hxd.Window(cv, global);
+			var got = eventsOf(w);
+			w.startTextInput();
+			var area : Dynamic = doc.activeElement;
+			check('foreign global=$global: textarea belongs to canvas document', area != null && area.ownerDocument == doc);
+			if( area != null ) {
+				fire(global ? foreign : area, "compositionend", "に");
+				check('foreign global=$global: receives committed text', got.length == 1 && got[0] == ETextInput, got);
+			}
+
+			var movedTo : Dynamic = js.Syntax.code("makeWindow()");
+			cv.ownerDocument = movedTo.document;
+			@:privateAccess w.checkCanvasWindow();
+			check('adopted global=$global: textarea moved and refocused', area != null && movedTo.document.activeElement == area && area.ownerDocument == movedTo.document);
+			check('adopted global=$global: old document clean', doc.body.child == null && count(foreign) == 0 && count(doc) == 0);
+			got.resize(0);
+			fire(foreign, "compositionend", "に");
+			check('adopted global=$global: old window silent', got.length == 0, got);
+			if( area != null ) {
+				fire(global ? movedTo : area, "compositionend", "に");
+				check('adopted global=$global: receives committed text', got.length == 1 && got[0] == ETextInput, got);
+			}
+			w.dispose();
+			check('adopted global=$global: textarea removed', area != null && movedTo.document.activeElement == null && movedTo.document.body.child == null);
+			check('adopted global=$global: listeners removed', count(cv) == 0 && count(movedTo) == 0 && count(movedTo.document) == 0);
+		}
+
+		for( global in [false, true] ) {
+			var detached : Dynamic = js.Syntax.code("makeWindow().document");
+			detached.defaultView = null;
+			var cv : Dynamic = newCanvas();
+			cv.ownerDocument = detached;
+			try {
+				var w = new hxd.Window(cv, global);
+				var got = eventsOf(w);
+				fire(global ? js.Browser.window : cv, "compositionend", "に");
+				check('detached global=$global: receives input without a defaultView', got.length == 1 && got[0] == ETextInput, got);
+				w.dispose();
+				clean('detached global=$global', cv, 0, 0);
+			} catch( e : Dynamic ) {
+				check('detached global=$global: constructor/dispose returns', false, e);
+			}
+		}
+
 		// no browser: the constructor adds nothing, dispose has nothing to do
 		js.Syntax.code("window.location = undefined");
 		check("stub: browser is off", !js.Browser.supported);
@@ -120,13 +170,13 @@ class WindowDisposeTest {
 	static function __init__() {
 		js.Syntax.code("
 			globalThis.Target = class Target {
-				constructor(name) { this.name = name; this.ls = new Map(); this.style = {}; this.attrs = {}; }
+				constructor(name) { this.name = name; this.ls = new Map(); this.style = {}; this.attrs = {}; this.ownerDocument = globalThis.document; }
 				addEventListener(t, f) { if (!this.ls.has(t)) this.ls.set(t, new Set()); this.ls.get(t).add(f); }
 				removeEventListener(t, f) { const s = this.ls.get(t); if (s) { s.delete(f); if (!s.size) this.ls.delete(t); } }
 				count() { let n = 0; for (const s of this.ls.values()) n += s.size; return n; }
 				types() { return [...this.ls.keys()].join(','); }
-				fire(t) {
-					const e = { type: t, button: Target.button, buttons: 0, which: 1, clientX: 0, clientY: 0, deltaY: 1, deltaMode: 0, pointerId: 0, changedTouches: [], keyCode: 65, charCode: 65, location: 0, data: '', target: this, dataTransfer: { files: [{ name: 'f', size: 0 }] },
+				fire(t, data) {
+					const e = { type: t, button: Target.button, buttons: 0, which: 1, clientX: 0, clientY: 0, deltaY: 1, deltaMode: 0, pointerId: 0, changedTouches: [], keyCode: 65, charCode: 65, location: 0, data, target: this, dataTransfer: { files: [{ name: 'f', size: 0 }] },
 						preventDefault() { Target.defaultPrevented++; }, stopPropagation() { Target.stopped++; } };
 					for (const f of [...(this.ls.get(t) || [])]) f(e);
 				}
@@ -136,11 +186,36 @@ class WindowDisposeTest {
 				get clientWidth() { return 100; } get clientHeight() { return 100; }
 			};
 			Target.defaultPrevented = 0; Target.stopped = 0; Target.button = 0;
-			globalThis.window = new Target('window');
-			globalThis.document = window.document = new Target('document');
-			Object.assign(window, { devicePixelRatio: 1, location: { protocol: 'http:' }, navigator: {} });
-			document.getElementById = () => document.byId;
-			document.body = new Target('body');
+			globalThis.makeWindow = () => {
+				const win = new Target('window');
+				const doc = win.document = new Target('document');
+				Object.assign(win, { devicePixelRatio: 1, location: { protocol: 'http:' }, navigator: {} });
+				doc.defaultView = win;
+				doc.activeElement = null;
+				doc.getElementById = () => doc.byId;
+				doc.body = new Target('body');
+				doc.body.appendChild = area => {
+					if (area.ownerDocument !== doc) {
+						area.remove();
+						area.ownerDocument = doc;
+					}
+					doc.body.child = area;
+				};
+				doc.createElement = tag => {
+					const area = new Target(tag);
+					area.ownerDocument = doc;
+					area.focus = () => { area.ownerDocument.activeElement = area; };
+					area.remove = () => {
+						const owner = area.ownerDocument;
+						if (owner.body.child === area) owner.body.child = null;
+						if (owner.activeElement === area) owner.activeElement = null;
+					};
+					return area;
+				};
+				return win;
+			};
+			globalThis.window = makeWindow();
+			globalThis.document = window.document;
 			globalThis.location = window.location;
 		");
 	}

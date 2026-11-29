@@ -62,6 +62,9 @@ class Window {
 	var pointerLockTarget : js.html.Element;
 
 	var canvas : js.html.CanvasElement;
+	var customCanvas : Bool;
+	// window of the canvas when the window events were bound
+	var boundWindow : js.html.Window;
 	var element : js.html.EventTarget;
 	var canvasPos : { var width(default, never) : Float; var height(default, never) : Float; var left(default, never) : Float; var top(default, never) : Float; };
 
@@ -99,7 +102,7 @@ class Window {
 	var committedChar = -1;
 
 	public function new( ?canvas : js.html.CanvasElement, ?globalEvents ) : Void {
-		var customCanvas = canvas != null;
+		customCanvas = canvas != null;
 		eventTargets = new List();
 		resizeEvents = new List();
 		dropTargets = new List();
@@ -125,54 +128,20 @@ class Window {
 		}
 
 		focused = globalEvents;
-		element = globalEvents ? js.Browser.window : canvas;
+		var win = canvas.ownerDocument.defaultView ?? js.Browser.window;
+		element = globalEvents ? win : canvas;
 		canvasPos = canvas.getBoundingClientRect();
-		// add mousemove on window (track mouse even when outside of component)
-		// unless we're having a custom canvas (prevent leaking the listener)
 		if( customCanvas ) {
 			canvas.addEventListener("mousemove", onMouseMove);
 		}
 
-		else {
-			js.Browser.window.addEventListener("mousemove", onMouseMove);
-		}
-
-
-		element.addEventListener("mousedown", onMouseDown);
-		element.addEventListener("mouseup", onMouseUp);
-		element.addEventListener("mouseleave", onMouseLeave);
-		element.addEventListener("wheel", onMouseWheel);
-		element.addEventListener("touchstart", onTouchStart);
-		element.addEventListener("touchmove", onTouchMove);
-		element.addEventListener("touchend", onTouchEnd);
-		element.addEventListener("touchcancel", onTouchEnd);
-		element.addEventListener("keydown", onKeyDown);
-		element.addEventListener("keyup", onKeyUp);
-		element.addEventListener("keypress", onKeyPress);
-		element.addEventListener("compositionupdate", onCompositionUpdate);
-		element.addEventListener("compositionend", onCompositionEnd);
-		element.addEventListener("blur", onElementBlur);
-		element.addEventListener("focus", onElementFocused);
-		element.addEventListener("pointerdown", onPointerDown);
-		element.addEventListener("pointerup", onPointerUp);
-
-		if ((js.Browser.window:Dynamic).ResizeObserver != null) {
-			// Modern solution for canvas resize monitoring, supported in most browsers, but not Haxe API.
-			observer = js.Syntax.construct("ResizeObserver", function(e) {
-				checkResize();
-			});
-			observer.observe(canvas);
-		}
-
-		js.Browser.window.addEventListener("resize", checkResize);
-
-		js.Browser.document.addEventListener("pointerlockchange", onPointerLockChange);
+		bindElementEvents();
+		bindWindowEvents(win);
 
 		canvas.addEventListener("contextmenu", onCanvasContextMenu);
 		if( globalEvents ) {
 			// make first mousedown on canvas trigger event
 			canvas.addEventListener("mousedown", onCanvasMouseDown);
-			element.addEventListener("contextmenu", onGlobalContextMenu);
 		} else {
 			// allow focus
 			if( canvas.getAttribute("tabindex") == null )
@@ -213,13 +182,29 @@ class Window {
 		}
 	}
 
-	public function dispose() {
-		if( inst == this ) inst = null;
-		if( !js.Browser.supported ) return;
-		if( textArea != null ) {
-			textArea.remove();
-			textArea = null;
-		}
+	function bindElementEvents() {
+		element.addEventListener("mousedown", onMouseDown);
+		element.addEventListener("mouseup", onMouseUp);
+		element.addEventListener("mouseleave", onMouseLeave);
+		element.addEventListener("wheel", onMouseWheel);
+		element.addEventListener("touchstart", onTouchStart);
+		element.addEventListener("touchmove", onTouchMove);
+		element.addEventListener("touchend", onTouchEnd);
+		element.addEventListener("touchcancel", onTouchEnd);
+		element.addEventListener("keydown", onKeyDown);
+		element.addEventListener("keyup", onKeyUp);
+		element.addEventListener("keypress", onKeyPress);
+		element.addEventListener("compositionupdate", onCompositionUpdate);
+		element.addEventListener("compositionend", onCompositionEnd);
+		element.addEventListener("blur", onElementBlur);
+		element.addEventListener("focus", onElementFocused);
+		element.addEventListener("pointerdown", onPointerDown);
+		element.addEventListener("pointerup", onPointerUp);
+		if( element != canvas )
+			element.addEventListener("contextmenu", onGlobalContextMenu);
+	}
+
+	function unbindElementEvents() {
 		element.removeEventListener("mousedown", onMouseDown);
 		element.removeEventListener("mouseup", onMouseUp);
 		element.removeEventListener("mouseleave", onMouseLeave);
@@ -238,21 +223,82 @@ class Window {
 		element.removeEventListener("pointerdown", onPointerDown);
 		element.removeEventListener("pointerup", onPointerUp);
 		element.removeEventListener("contextmenu", onGlobalContextMenu);
+	}
+
+	function bindWindowEvents(win : js.html.Window) {
+		boundWindow = win;
+
+		// add mousemove on window (track mouse even when outside of component)
+		// unless we're having a custom canvas (prevent leaking the listener)
+		if( !customCanvas )
+			boundWindow.addEventListener("mousemove", onMouseMove);
+
+		if ((boundWindow:Dynamic).ResizeObserver != null) {
+			// Modern solution for canvas resize monitoring, supported in most browsers, but not Haxe API.
+			observer = js.Syntax.construct((boundWindow:Dynamic).ResizeObserver, function(e) {
+				checkResize();
+			});
+			observer.observe(canvas);
+		}
+
+		boundWindow.addEventListener("resize", checkResize);
+		boundWindow.document.addEventListener("pointerlockchange", onPointerLockChange);
+	}
+
+	function unbindWindowEvents() {
+		boundWindow.removeEventListener("resize", checkResize);
+		boundWindow.removeEventListener("mousemove", onMouseMove);
+		boundWindow.document.removeEventListener("pointerlockchange", onPointerLockChange);
+		if (observer != null) {
+			observer.disconnect();
+			observer = null;
+		}
+	}
+
+	/**
+		Binds the window events to the current window of the canvas, after it moved to another document.
+	**/
+	function checkCanvasWindow() {
+		var win = canvas.ownerDocument.defaultView ?? js.Browser.window;
+		if( win == boundWindow )
+			return;
+
+		var refocus = textArea != null && boundWindow.document.activeElement == textArea;
+		if( textArea != null )
+			win.document.body.appendChild(textArea);
+		if( element != canvas ) {
+			unbindElementEvents();
+			element = win;
+			bindElementEvents();
+		}
+		unbindWindowEvents();
+		bindWindowEvents(win);
+
+		committedChar = -1;
+		if( composing ) {
+			composing = false;
+			onTextEditing("", -1, -1);
+		}
+		if( refocus && textArea != null && !textInputStopped )
+			focusTextAreaIfAvailable();
+		checkResize();
+	}
+
+	public function dispose() {
+		if( inst == this ) inst = null;
+		if( !js.Browser.supported ) return;
+		if( textArea != null ) {
+			textArea.remove();
+			textArea = null;
+		}
+		unbindElementEvents();
 		canvas.removeEventListener("mousemove", onMouseMove);
 		canvas.removeEventListener("mousedown", onCanvasMouseDown);
 		canvas.removeEventListener("contextmenu", onCanvasContextMenu);
 		canvas.removeEventListener("dragover", handleDragAndDropEvent);
 		canvas.removeEventListener("drop", handleDragAndDropEvent);
 		dropTargets.clear();
-		js.Browser.window.removeEventListener("resize", checkResize);
-		js.Browser.window.removeEventListener("mousemove", onMouseMove);
-		js.Browser.document.removeEventListener("pointerlockchange", onPointerLockChange);
-		if ((js.Browser.window:Dynamic).ResizeObserver != null) {
-			if (observer != null) {
-				observer.disconnect();
-				observer = null;
-			}
-		}
+		unbindWindowEvents();
 	}
 
 	public function setIcon(icon: hxd.BitmapData) : Void {
@@ -351,7 +397,7 @@ class Window {
 
 	@:deprecated("Use the displayMode property instead")
 	public function setFullScreen( v : Bool ) : Void {
-		var doc = js.Browser.document;
+		var doc = canvas.ownerDocument;
 		var elt : Dynamic = doc.documentElement;
 		if( (doc.fullscreenElement == elt) == v )
 			return;
@@ -400,9 +446,9 @@ class Window {
 		s.width = Math.max(1, (width - cursor) / r) + "px";
 		s.height = s.fontSize = s.lineHeight = Math.max(1, height / r) + "px";
 		if( textInputStopped ) return;
-		var doc = js.Browser.document;
+		var doc = boundWindow.document;
 		var active = doc.activeElement;
-		if( active == canvas || (element == js.Browser.window && (active == null || active == doc.body)) )
+		if( active == canvas || (element != canvas && (active == null || active == doc.body)) )
 			focusTextArea();
 	}
 
@@ -414,10 +460,7 @@ class Window {
 		if( !js.Browser.supported ) return;
 		textInputStopped = false;
 		if( textArea == null ) createTextArea();
-		var doc = js.Browser.document;
-		var active = doc.activeElement;
-		if( active == null || active == doc.body || active == canvas )
-			focusTextArea();
+		focusTextAreaIfAvailable();
 	}
 
 	/**
@@ -427,8 +470,8 @@ class Window {
 	public function stopTextInput() : Void {
 		if( !js.Browser.supported ) return;
 		textInputStopped = true;
-		if( textArea != null && js.Browser.document.activeElement == textArea ) {
-			if( element == js.Browser.window )
+		if( textArea != null && boundWindow.document.activeElement == textArea ) {
+			if( element != canvas )
 				textArea.blur();
 			else
 				(cast canvas : Dynamic).focus({ preventScroll : true });
@@ -441,7 +484,8 @@ class Window {
 	}
 
 	function createTextArea() {
-		var ta = textArea = js.Browser.document.createTextAreaElement();
+		var doc = boundWindow.document;
+		var ta = textArea = doc.createTextAreaElement();
 		for( a in ["autocomplete", "autocorrect", "autocapitalize"] )
 			ta.setAttribute(a, "off");
 		ta.setAttribute("aria-hidden", "true");
@@ -456,9 +500,9 @@ class Window {
 		s.overflow = "hidden";
 		s.whiteSpace = "pre";
 		s.background = s.color = "transparent";
-		js.Browser.document.body.appendChild(ta);
+		doc.body.appendChild(ta);
 		// under globalEvents these bubble to the window, which handles them already
-		if( element != js.Browser.window ) {
+		if( element == canvas ) {
 			ta.addEventListener("keydown", onKeyDown);
 			ta.addEventListener("keyup", onKeyUp);
 			ta.addEventListener("keypress", onKeyPress);
@@ -470,6 +514,13 @@ class Window {
 		// the key already gave its ETextInput: keep it out of the textarea, or it comes again as input
 		ta.addEventListener("keypress", function(e:js.html.KeyboardEvent) if( e.charCode != committedChar ) e.preventDefault());
 		ta.addEventListener("input", onTextAreaInput);
+	}
+
+	function focusTextAreaIfAvailable() {
+		var doc = boundWindow.document;
+		var active = doc.activeElement;
+		if( active == null || active == doc.body || active == canvas )
+			focusTextArea();
 	}
 
 	function focusTextArea() {
@@ -487,7 +538,7 @@ class Window {
 	}
 
 	function getPixelRatio() {
-		return useScreenPixels ? Math.min(js.Browser.window.devicePixelRatio, maxPixelRatio) : 1;
+		return useScreenPixels ? Math.min(boundWindow.devicePixelRatio, maxPixelRatio) : 1;
 	}
 
 	function get_x() : Int {
@@ -541,9 +592,15 @@ class Window {
 		if ( v == Absolute ) {
 			if ( target.ownerDocument.pointerLockElement == target ) target.ownerDocument.exitPointerLock();
 		} else if ( canLockMouse ) {
-			if ( target.ownerDocument.pointerLockElement != target ) target.requestPointerLock();
+			if ( target.ownerDocument.pointerLockElement != target ) requestPointerLock(target);
 		}
 		return mouseMode = v;
+	}
+
+	function requestPointerLock( target : js.html.Element ) {
+		// Chromium returns a Promise that rejects when locking is refused (e.g. relocking too soon after an exit)
+		var p : js.lib.Promise<Dynamic> = (cast target).requestPointerLock();
+		if ( p != null ) p.catchError(e -> if ( e?.name != "NotAllowedError" ) js.Browser.console.warn(e));
 	}
 
 	function get_vsync() : Bool return true;
@@ -569,7 +626,7 @@ class Window {
 		} else {
 			// If we attempted to enter locked mode when browser didn't let us - try to enter locked mode on user click.
 			if ( pointerLockTarget.ownerDocument.pointerLockElement != pointerLockTarget ) {
-				pointerLockTarget.requestPointerLock();
+				requestPointerLock(pointerLockTarget);
 				if (discardMouseCaptureEvent) {
 					// Avoid stray ERelease due to discarded EPush event.
 					discardMouseUp = e.button;
@@ -792,7 +849,7 @@ class Window {
 	function get_isFocused() : Bool return focused;
 
 	function get_displayMode() : DisplayMode {
-		var doc = js.Browser.document;
+		var doc = canvas.ownerDocument;
 		if ( doc.fullscreenElement != null) {
 			return Borderless;
 		}
@@ -803,7 +860,7 @@ class Window {
 	function set_displayMode( m : DisplayMode ) : DisplayMode {
 		if( !js.Browser.supported )
 			return m;
-		var doc = js.Browser.document;
+		var doc = canvas.ownerDocument;
 		var elt : Dynamic = doc.documentElement;
 		var fullscreen = m != Windowed;
 		if( (doc.fullscreenElement == elt) == fullscreen )
@@ -817,9 +874,9 @@ class Window {
 	}
 
 	function get_title() : String {
-		return js.Browser.document.title;
+		return canvas.ownerDocument.title;
 	}
 	function set_title( t : String ) : String {
-		return js.Browser.document.title = t;
+		return canvas.ownerDocument.title = t;
 	}
 }

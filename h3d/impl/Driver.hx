@@ -37,7 +37,7 @@ typedef Query = h3d.impl.DX12Driver.QueryData;
 typedef DriverImpl = DX12Driver;
 #elseif hldx
 typedef GPUBuffer = dx.Resource;
-typedef Texture = { res : dx.Resource, view : dx.Driver.ShaderResourceView, ?depthView : dx.Driver.DepthStencilView, ?readOnlyDepthView : dx.Driver.DepthStencilView, rt : Array<dx.Driver.RenderTargetView>, ?views : Array<dx.Driver.ShaderResourceView> };
+typedef Texture = { res : dx.Resource, view : dx.Driver.ShaderResourceView, ?depthView : dx.Driver.DepthStencilView, ?readOnlyDepthView : dx.Driver.DepthStencilView, ?writableStencilView : dx.Driver.DepthStencilView, rt : Array<dx.Driver.RenderTargetView>, ?views : Array<dx.Driver.ShaderResourceView> };
 typedef Query = {};
 typedef DriverImpl = Driver;
 #elseif usesys
@@ -307,9 +307,6 @@ class Driver {
 		return null;
 	}
 
-	public function disposeDepthBuffer( b : h3d.mat.Texture ) {
-	}
-
 	public function getDefaultDepthBuffer() : h3d.mat.Texture {
 		return null;
 	}
@@ -365,6 +362,14 @@ class Driver {
 	}
 
 	public function readBufferBytesAsync( b : Buffer, startVertex : Int, vertexCount : Int, buf : haxe.io.Bytes, bufPos : Int, callback : Void -> Void ) {
+	}
+
+	/**
+		GPU copy of `vertexCount` elements of `from`, or of the whole buffer if -1 (buffers of the same size only).
+		Returns false if not supported by the driver or on a size mismatch.
+	**/
+	public function copyBuffer( from : Buffer, to : Buffer, fromVertex = 0, toVertex = 0, vertexCount = -1 ) : Bool {
+		return false;
 	}
 
 	/**
