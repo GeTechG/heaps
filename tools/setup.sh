@@ -74,7 +74,7 @@ hxbit    ncannasse/hxbit         50f852cf499bdbdc5f77b0c9a8d01115a1655455 .
 castle   ncannasse/castle        190a10ada1811bb62de9c700dc196437be46a45b .
 hlsdl    HaxeFoundation/hashlink 3b7bd74aa316583e4b7a48859d6ec3a07a24e5f7 libs/sdl
 hlopenal HaxeFoundation/hashlink 3b7bd74aa316583e4b7a48859d6ec3a07a24e5f7 libs/openal
-hldx     HaxeFoundation/hashlink 3b7bd74aa316583e4b7a48859d6ec3a07a24e5f7 libs/directx
+hldx     HaxeFoundation/hashlink df9d6b6ea2e8b8bda6525dc3df3c0bbc2d2ab8d1 libs/directx
 EOF
 
 # --- language server ------------------------------------------------------------------------------------
