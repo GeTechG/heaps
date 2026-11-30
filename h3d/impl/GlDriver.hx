@@ -841,12 +841,17 @@ class GlDriver extends Driver {
 					var mode = pt.mode;
 					gl.texParameteri(mode, GL.TEXTURE_MAG_FILTER, flags[0]);
 					gl.texParameteri(mode, GL.TEXTURE_MIN_FILTER, flags[1]);
-					gl.texParameteri(mode, GL.TEXTURE_COMPARE_MODE, GL.NONE);
 					var w = TWRAP[wrap];
 					gl.texParameteri(mode, GL.TEXTURE_WRAP_S, w);
 					gl.texParameteri(mode, GL.TEXTURE_WRAP_T, w);
-					gl.texParameteri(mode, GL.TEXTURE_WRAP_R, w);
-					gl.texParameteri(mode, GL.TEXTURE_BASE_LEVEL, startingMip > t.residentMip ? startingMip - t.residentMip : 0);
+					#if js
+					if( glES >= 3 )
+					#end
+					{
+						gl.texParameteri(mode, GL.TEXTURE_COMPARE_MODE, GL.NONE);
+						gl.texParameteri(mode, GL.TEXTURE_WRAP_R, w);
+						gl.texParameteri(mode, GL.TEXTURE_BASE_LEVEL, startingMip > t.residentMip ? startingMip - t.residentMip : 0);
+					}
 					#if !js
 					if( glES == null ) gl.texParameterf(mode, GL.TEXTURE_LOD_BIAS, t.lodBias); // not in GLES
 					#end
@@ -1113,8 +1118,11 @@ class GlDriver extends Driver {
 		#if !js
 		case GL.SRGB_ALPHA, GL.SRGB8_ALPHA: GL.RGBA;
 		case GL.RGBA8: GL.BGRA;
+		case GL.SRGB: GL.RGB;
+		#else
+		case GL.SRGB: GL.SRGB;
 		#end
-		case GL.SRGB, GL.SRGB8: GL.RGB;
+		case GL.SRGB8: GL.RGB;
 		case GL.RGBA: GL.RGBA;
 		case GL.RGB: GL.RGB;
 		case GL.R11F_G11F_B10F: GL.RGB;
@@ -1163,8 +1171,12 @@ class GlDriver extends Driver {
 
 	override function allocTexture( t : h3d.mat.Texture ) : Texture {
 		discardError();
-		var tt = gl.createTexture();
 		var bind = getBindType(t);
+		#if js
+		if( glES < 3 && (t.flags.has(IsArray) || t.flags.has(Is3D)) )
+			throw "Array and 3D textures require WebGL 2";
+		#end
+		var tt = gl.createTexture();
 		var r = t.residentMip;
 		var tt : Texture = { t : tt, width : r == 0 ? t.width : hxd.Math.imax(1, t.width >> r), height : r == 0 ? t.height : hxd.Math.imax(1, t.height >> r), internalFmt : GL.RGBA, pixelFmt : GL.UNSIGNED_BYTE, bits : -1, bind : bind #if multidriver, driver : this #end };
 		var mipCount = t.mipLevels - r;
@@ -1172,15 +1184,15 @@ class GlDriver extends Driver {
 		case RGBA:
 			// default
 		case RGBA32F if( hasFeature(FloatTextures) ):
-			tt.internalFmt = GL.RGBA32F;
+			tt.internalFmt = #if js glES < 3 ? GL.RGBA : #end GL.RGBA32F;
 			tt.pixelFmt = GL.FLOAT;
 		case RGBA16F if( hasFeature(FloatTextures) ):
-			tt.pixelFmt = GL.HALF_FLOAT;
-			tt.internalFmt = GL.RGBA16F;
+			tt.pixelFmt = #if js glES < 3 ? js.html.webgl.extension.OESTextureHalfFloat.HALF_FLOAT_OES : #end GL.HALF_FLOAT;
+			tt.internalFmt = #if js glES < 3 ? GL.RGBA : #end GL.RGBA16F;
 		case BGRA:
 			tt.internalFmt = GL.RGBA8;
 		case SRGB:
-			tt.internalFmt = GL.SRGB8;
+			tt.internalFmt = #if js glES < 3 ? GL.SRGB : #end GL.SRGB8;
 		#if !js
 		case SRGB_ALPHA:
 			tt.internalFmt = GL.SRGB8_ALPHA;
@@ -1265,46 +1277,44 @@ class GlDriver extends Driver {
 			return false;
 		}
 
-		#if (js || (hlsdl >= version("1.12.0")))
+		#if js
+		if( glES >= 3 ) {
+			gl.texParameteri(bind, GL.TEXTURE_BASE_LEVEL, t.startingMip > r ? t.startingMip - r : 0);
+			gl.texParameteri(bind, GL.TEXTURE_MAX_LEVEL, mipCount - 1);
+			// Immutable storage requires a sized internal format.
+			var sizedFormat = tt.internalFmt == GL.RGBA ? GL.RGBA8 : tt.internalFmt;
+			if( (t.flags.has(IsArray) || t.flags.has(Is3D)) && !t.flags.has(Cube) )
+				gl.texStorage3D(bind, mipCount, sizedFormat, tt.width, tt.height, t.layerCount);
+			else
+				gl.texStorage2D(bind, mipCount, sizedFormat, tt.width, tt.height);
+			checkError();
+		} else if( !t.format.match(S3TC(_)) ) // Compressed levels are defined when uploaded on WebGL 1.
+		#elseif (hlsdl >= version("1.12.0"))
 		gl.texParameteri(bind, GL.TEXTURE_BASE_LEVEL, t.startingMip > r ? t.startingMip - r : 0);
 		gl.texParameteri(bind, GL.TEXTURE_MAX_LEVEL, mipCount - 1);
 		#end
-
-		#if js
-		// Modern texture allocation that supports both compressed and uncompressed texture in WebGL
-		// texStorate2D/3D is only defined in OpenGL 4.2 but is defined in openGL ES 3 which the js target targets
-
-		// Patch RGBA to be RGBA8 because texStorage expect a "Sized Internal Format"
-		var sizedFormat = tt.internalFmt == GL.RGBA ? GL.RGBA8 : tt.internalFmt;
-		if( ( t.flags.has(IsArray) || t.flags.has(Is3D) ) && !t.flags.has(Cube) ) {
-			gl.texStorage3D(bind, mipCount, sizedFormat, tt.width, tt.height, t.layerCount);
-			checkError();
-		} else {
-			gl.texStorage2D(bind, mipCount, sizedFormat, tt.width, tt.height);
-			checkError();
-		}
-		#else
 		for(mip in 0...mipCount) {
 			var w = hxd.Math.imax(1, tt.width >> mip);
 			var h = hxd.Math.imax(1, tt.height >> mip);
-			var d = hxd.Math.imax(1, t.layerCount >> mip);
 			if( t.flags.has(Cube) ) {
 				for( i in 0...6 ) {
 					gl.texImage2D(CUBE_FACES[i], mip, tt.internalFmt, w, h, 0, getChannels(tt), tt.pixelFmt, null);
 					if( checkError() ) break;
 				}
+			#if !js
 			} else if( t.flags.has(IsArray) ) {
 				gl.texImage3D(bind, mip, tt.internalFmt, w, h, t.layerCount, 0, getChannels(tt), tt.pixelFmt, null);
 				checkError();
 			} else if ( t.flags.has(Is3D) ) {
+				var d = hxd.Math.imax(1, t.layerCount >> mip);
 				gl.texImage3D(bind, mip, tt.internalFmt, w, h, d, 0, getChannels(tt), tt.pixelFmt, null);
 				checkError();
+			#end
 			} else {
 				gl.texImage2D(bind, mip, tt.internalFmt, w, h, 0, getChannels(tt), tt.pixelFmt, null);
 				checkError();
 			}
 		}
-		#end
 
 		restoreBind();
 
@@ -1325,6 +1335,10 @@ class GlDriver extends Driver {
 	}
 
 	override function allocDepthBuffer( t : h3d.mat.Texture ) : Texture {
+		#if js
+		if( !hasFeature(AllocDepthBuffer) )
+			throw "Depth textures require WEBGL_depth_texture on WebGL 1";
+		#end
 		var isArray = t.flags.has(IsArray);
 		var isCube = t.flags.has(Cube);
 		if( (isArray || isCube) && !hasFeature(DepthTextureArray) )
@@ -1334,13 +1348,13 @@ class GlDriver extends Driver {
 		var fmt = GL.DEPTH_COMPONENT;
 		switch( t.format ) {
 		case Depth16:
-			tt.internalFmt = GL.DEPTH_COMPONENT16;
+			tt.internalFmt = #if js glES < 3 ? GL.DEPTH_COMPONENT : #end GL.DEPTH_COMPONENT16;
 			tt.pixelFmt = GL.UNSIGNED_SHORT;
 		case Depth24 #if js if( glES >= 3 ) #end:
 			tt.internalFmt = GL.DEPTH_COMPONENT24;
 			tt.pixelFmt = GL.UNSIGNED_INT;
 		case Depth24Stencil8:
-			tt.internalFmt = GL.DEPTH24_STENCIL8;
+			tt.internalFmt = #if js glES < 3 ? GL.DEPTH_STENCIL : #end GL.DEPTH24_STENCIL8;
 			tt.pixelFmt = GL.UNSIGNED_INT_24_8;
 			fmt = GL.DEPTH_STENCIL;
 		case Depth32:
@@ -1374,6 +1388,10 @@ class GlDriver extends Driver {
 	var defaultDepth : h3d.mat.Texture;
 
 	override function getDefaultDepthBuffer() : h3d.mat.Texture {
+		#if js
+		if( !hasFeature(AllocDepthBuffer) )
+			return null;
+		#end
 		// Unfortunately there is no way to bind the depth buffer of the default frame buffer to a frame buffer object.
 		if( defaultDepth != null )
 			return defaultDepth;
@@ -1601,6 +1619,8 @@ class GlDriver extends Driver {
 		if( t.format.match(S3TC(_)) ) {
 			if( t.flags.has(IsArray) || t.flags.has(Is3D) )
 				gl.compressedTexSubImage3D(face, mipLevel, 0, 0, side, pixels.width, pixels.height, 1, t.t.internalFmt, buffer);
+			else if( glES < 3 )
+				gl.compressedTexImage2D(face, mipLevel, t.t.internalFmt, pixels.width, pixels.height, 0, buffer);
 			else
 				gl.compressedTexSubImage2D(face, mipLevel, 0, 0, pixels.width, pixels.height, t.t.internalFmt, buffer);
 		} else {
@@ -2208,8 +2228,6 @@ class GlDriver extends Driver {
 			if( gl.getExtension("EXT_texture_compression_bptc") != null )
 				maxCompressedTexturesSupport = 7;
 		}
-		if( glES < 3 )
-			gl.getExtension("WEBGL_depth_texture");
 		has16Bits = gl.getExtension("EXT_texture_norm16") != null; // 16 bit textures
 		hasAnisotropicFiltering = gl.getExtension("EXT_texture_filter_anisotropic") != null;
 		#if js
@@ -2219,8 +2237,11 @@ class GlDriver extends Driver {
 	function checkFeature( f : Feature ) {
 		return switch( f ) {
 
-		case HardwareAccelerated, AllocDepthBuffer, BottomLeftCoords, Wireframe:
+		case HardwareAccelerated, BottomLeftCoords, Wireframe:
 			true;
+
+		case AllocDepthBuffer:
+			glES >= 3 || gl.getExtension("WEBGL_depth_texture") != null;
 
 		case StandardDerivatives, MultipleRenderTargets, SRGBTextures if( glES >= 3 ):
 			true;
