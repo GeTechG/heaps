@@ -37,17 +37,21 @@ class ShaderConst {
 
 class SharedShader {
 	public static var UNROLL_LOOPS = false;
+	#if (!macro && !heaps_no_shader_live_reload)
 	static var SHADER_RESOLVE : Map<String, SharedShader> = [];
+	#end
 
 	public var data : ShaderData;
 	public var globals : Array<ShaderGlobal>;
 	public var consts : ShaderConst;
 	var instanceCache : Map<Int,ShaderInstance>;
-	var lastBits = -1;
+	var lastBits : Int;
 	var lastInstance : ShaderInstance;
 	var paramsCount : Int;
+	#if (!macro && !heaps_no_shader_live_reload)
 	var file : hxd.fs.FileEntry;
 	var module : String;
+	#end
 
 	public function new(src:String,?module:String) {
 		instanceCache = new Map();
@@ -55,13 +59,13 @@ class SharedShader {
 		globals = [];
 		if( src == "" )
 			return;
-		this.module = module;
 		data = new hxsl.Serializer().unserialize(src);
 		for( v in data.vars )
 			initVarId(v);
 		data = compactMem(data);
 		initialize();
-		#if !macro
+		#if (!macro && !heaps_no_shader_live_reload)
+		this.module = module;
 		initLiveReload();
 		#end
 	}
@@ -73,7 +77,7 @@ class SharedShader {
 	}
 
 	public inline function getInstance( constBits : Int ) {
-		if( lastBits == constBits )
+		if( lastBits == constBits && lastInstance != null )
 			return lastInstance;
 		var i = instanceCache.get(constBits);
 		if( i == null )
@@ -273,7 +277,7 @@ class SharedShader {
 		}
 	}
 
-	#if !macro
+	#if (!macro && !heaps_no_shader_live_reload)
 
 	function initLiveReload() {
 		if( module == null )
@@ -345,6 +349,7 @@ class SharedShader {
 			return false;
 		data = compactMem(data2);
 		instanceCache = new Map();
+		lastInstance = null;
 		return true;
 	}
 
