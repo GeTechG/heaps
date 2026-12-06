@@ -6,7 +6,7 @@ The camera viewport is expressed in the parent view, while object masks use the 
 
 ## Decisions
 
-- Project the viewport before activating the camera transform. Keep that scissor in target pixels for the duration of the camera pass.
+- Project the viewport before activating the camera transform. Round shared edges to the same pixel on odd-sized targets. Keep that scissor in target pixels for the duration of the camera pass.
 - Combine object and viewport scissors on the same target. Keep object render zones in their existing coordinate space for masks and input.
 - Suspend the camera scissor while drawing into another target and restore it on return. Restore the previous render zone when the camera pass ends.
 
