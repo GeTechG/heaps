@@ -1,5 +1,6 @@
 // Run: haxe -cp . -cp tests -lib format -main App2DWebTest -dce full -D analyzer-optimize -D source-map -js /tmp/heaps-app2d.js
 // Repeat with -D test_full_app and -js /tmp/heaps-full-app.js for the App baseline.
+// Add -D test_scene_order to the full-App run to check mixed 3D and 2D render order.
 // Load each script with defer in Chromium on a page containing <canvas id="webgl"></canvas>.
 // The page reports PASS and JSON metrics. Use ?context-loss to also test loss and restore.
 
@@ -13,6 +14,15 @@ import js.html.webgl.extension.WEBGLLoseContext;
 private typedef TestEntry = hxd.App;
 #else
 private typedef TestEntry = hxd.App2D;
+#end
+
+#if (test_full_app && test_scene_order)
+private class OrderScene extends h3d.scene.Scene {
+	override public function render(e : h3d.Engine) {
+		super.render(e);
+		e.clear(0xFFFF00FF);
+	}
+}
 #end
 
 class App2DWebTest extends TestEntry {
@@ -39,6 +49,9 @@ class App2DWebTest extends TestEntry {
 	override function init() {
 		#if test_full_app
 		check(s3d != null, "App must create its 3D scene before init");
+		#if test_scene_order
+		setScene(new OrderScene());
+		#end
 		#end
 		canvas = cast Browser.document.getElementById("webgl");
 		driver = cast engine.driver;
@@ -128,7 +141,12 @@ class App2DWebTest extends TestEntry {
 			check(pixel(offset + 24, 16) == 0x00FF00, '$label changed layer order at $offset');
 			check(pixel(offset + 48, 12) == 0x0000FF, '$label lost the render target sprite at $offset');
 		}
-		check(pixel((width >> 1) + 2, 6) == 0x101010, '$label did not clip the left viewport');
+		var exposed = pixel((width >> 1) + 2, 6);
+		#if (test_full_app && test_scene_order)
+		check(exposed == 0xFF00FF, '$label is missing the exposed 3D scene');
+		#else
+		check(exposed == 0x101010, '$label did not clip the left viewport');
+		#end
 		pixelHashes.push(haxe.crypto.Md5.make(haxe.io.Bytes.ofData(bytes.buffer)).toHex());
 		drawCounts.push(engine.drawCalls);
 	}
@@ -202,6 +220,7 @@ class App2DWebTest extends TestEntry {
 		var canvas : CanvasElement = cast Browser.document.getElementById("webgl");
 		canvas.style.width = "128px";
 		canvas.style.height = "80px";
+		hxd.Window.getInstance().useScreenPixels = false;
 		new App2DWebTest();
 	}
 
