@@ -10,6 +10,9 @@ private typedef TargetStackEntry = ViewportStackEntry & {
 	t : h3d.mat.Texture, hasRZ : Bool, rzX:Float, rzY:Float, rzW:Float, rzH:Float
 };
 
+private typedef Scissor = { x:Int, y:Int, w:Int, h:Int };
+private typedef ViewportClip = Scissor & { targetIndex:Int };
+
 private typedef RenderZoneStack = { hasRZ:Bool, x:Float, y:Float, w:Float, h:Float };
 private typedef FilterStack = { spr: h2d.Object, scaleX:Float, scaleY:Float };
 
@@ -105,6 +108,9 @@ class RenderContext extends h3d.impl.RenderContext {
 	var curTarget : h3d.mat.Texture;
 	var renderZoneStack:Array<RenderZoneStack> = [];
 	var renderZoneIndex:Int = 0;
+	var viewportClips : Array<ViewportClip> = [];
+	var viewportClipIndex = 0;
+	var renderScissor : Scissor = { x: 0, y: 0, w: 0, h: 0 };
 	var hasUVPos : Bool;
 	var filterStack : Array<FilterStack>;
 	var filterStackIndex : Int;
@@ -386,6 +392,7 @@ class RenderContext extends h3d.impl.RenderContext {
 		engine.pushTarget(t);
 		initShaders(baseShaderList);
 
+		var hadViewportClip = getViewportClip() != null;
 		var entry = targetsStack[targetsStackIndex++];
 		if ( entry == null ) {
 			entry = { t: null, va: 0, vb: 0, vc: 0, vd: 0, vx: 0, vy: 0, hasRZ: false, rzX: 0, rzY: 0, rzW: 0, rzH: 0 };
@@ -419,7 +426,7 @@ class RenderContext extends h3d.impl.RenderContext {
 		baseShader.viewportB.set(viewB * -targetFlipY, viewD * -targetFlipY, viewY * -targetFlipY);
 		curTarget = t;
 		currentBlend = null;
-		if( hasRenderZone ) clearRZ();
+		if( hasRenderZone || hadViewportClip ) clearRZ();
 	}
 
 	/**
@@ -457,7 +464,12 @@ class RenderContext extends h3d.impl.RenderContext {
 		baseShader.viewportA.set(viewA, viewC, viewX);
 		baseShader.viewportB.set(viewB * flipY, viewD * flipY, viewY * flipY);
 
-		if ( tinf.hasRZ ) setRZ(tinf.rzX, tinf.rzY, tinf.rzW, tinf.rzH);
+		if( tinf.hasRZ )
+			setRZ(tinf.rzX, tinf.rzY, tinf.rzW, tinf.rzH);
+		else {
+			var clip = getViewportClip();
+			if( clip != null ) applyScissor(clip);
+		}
 	}
 
 	/**
@@ -467,6 +479,39 @@ class RenderContext extends h3d.impl.RenderContext {
 		`RenderContext.popRenderZone` should be called afterwards to clear render zone stack.
 	**/
 	public function pushRenderZone( x : Float, y : Float, w : Float, h : Float ) {
+		saveRenderZone();
+		setRZ(x, y, w, h);
+	}
+
+	// Camera viewports use the parent view and remain in target pixels while objects draw.
+	function pushViewportClip( x : Float, y : Float, w : Float, h : Float ) {
+		flush();
+		saveRenderZone();
+		var parent = getViewportClip();
+		var clip = viewportClips[viewportClipIndex++];
+		if( clip == null ) {
+			clip = { x: 0, y: 0, w: 0, h: 0, targetIndex: 0 };
+			viewportClips.push(clip);
+		}
+		clip.targetIndex = targetsStackIndex;
+		mapScissor(clip, x, y, w, h, engine.getCurrentTarget(), true);
+		if( parent != null ) intersectScissor(clip, parent);
+		hasRenderZone = false;
+		applyScissor(clip);
+	}
+
+	function popViewportClip() {
+		viewportClipIndex--;
+		popRenderZone();
+	}
+
+	inline function getViewportClip() {
+		if( viewportClipIndex == 0 ) return null;
+		var clip = viewportClips[viewportClipIndex - 1];
+		return clip.targetIndex == targetsStackIndex ? clip : null;
+	}
+
+	function saveRenderZone() {
 		var inf = renderZoneStack[renderZoneIndex++];
 		if ( inf == null ) {
 			inf = { hasRZ: hasRenderZone, x: renderX, y: renderY, w: renderW, h: renderH };
@@ -480,8 +525,6 @@ class RenderContext extends h3d.impl.RenderContext {
 		} else {
 			inf.hasRZ = false;
 		}
-
-		setRZ(x, y, w, h);
 	}
 
 	/**
@@ -493,7 +536,8 @@ class RenderContext extends h3d.impl.RenderContext {
 		if (inf.hasRZ) {
 			setRZ(inf.x, inf.y, inf.w, inf.h);
 		} else {
-			clearRZ();
+			hasRenderZone = false;
+			applyScissor(getViewportClip());
 		}
 	}
 
@@ -548,6 +592,29 @@ class RenderContext extends h3d.impl.RenderContext {
 			h = ry2 - ry1;
 		}
 
+		var clip = getViewportClip();
+		mapScissor(renderScissor, x, y, w, h, clip == null ? curTarget : engine.getCurrentTarget());
+		if( clip != null ) intersectScissor(renderScissor, clip);
+		applyScissor(renderScissor);
+	}
+
+	inline function applyScissor( scissor : Scissor ) {
+		if( scissor == null )
+			engine.setRenderZone();
+		else
+			engine.setRenderZone(scissor.x, scissor.y, scissor.w, scissor.h);
+	}
+
+	static inline function intersectScissor( scissor : Scissor, clip : Scissor ) {
+		var right = Std.int(Math.min(scissor.x + scissor.w, clip.x + clip.w));
+		var bottom = Std.int(Math.min(scissor.y + scissor.h, clip.y + clip.h));
+		scissor.x = Std.int(Math.max(scissor.x, clip.x));
+		scissor.y = Std.int(Math.max(scissor.y, clip.y));
+		scissor.w = Std.int(Math.max(0, right - scissor.x));
+		scissor.h = Std.int(Math.max(0, bottom - scissor.y));
+	}
+
+	function mapScissor( scissor : Scissor, x : Float, y : Float, w : Float, h : Float, target : h3d.mat.Texture, roundEdges = false ) {
 		// Map the (filter-transformed) render zone to pixels of the CURRENT render target via the CURRENT
 		// viewport, instead of always assuming the scene/screen viewport. view* equals scene.viewport* at the
 		// top level (begin()) and the target dims are engine.width/height there, so a non-filtered render zone
@@ -560,8 +627,8 @@ class RenderContext extends h3d.impl.RenderContext {
 		// viewA*targetW/2 makes the scale 1 for the filter texture and viewX/viewY carry the target-origin
 		// (content bounds top-left) offset. The GL scissor is not Y-flipped for a texture target and the
 		// content is stored flipped in it, so the same top-down formula is correct there too.
-		var targetW = curTarget == null ? engine.width : curTarget.width;
-		var targetH = curTarget == null ? engine.height : curTarget.height;
+		var targetW = target == null ? engine.width : target.width;
+		var targetH = target == null ? engine.height : target.height;
 		var halfW = targetW / 2;
 		var halfH = targetH / 2;
 		if( viewB == 0 && viewC == 0 && viewA > 0 && viewD > 0 ) {
@@ -570,12 +637,7 @@ class RenderContext extends h3d.impl.RenderContext {
 			// to the original, so the non-filtered screen path is byte-identical.
 			var scaleX = viewA * halfW;
 			var scaleY = viewD * halfH;
-			engine.setRenderZone(
-				Std.int(x * scaleX + (viewX + 1) * halfW + 1e-10),
-				Std.int(y * scaleY + (viewY + 1) * halfH + 1e-10),
-				Std.int(w * scaleX + 1e-10),
-				Std.int(h * scaleY + 1e-10)
-			);
+			writeScissor(scissor, x * scaleX + (viewX + 1) * halfW, y * scaleY + (viewY + 1) * halfH, w * scaleX, h * scaleY, roundEdges);
 		} else {
 			// A rotating/shearing camera makes viewB/viewC != 0; a flipping one makes viewA/viewD < 0 (which the
 			// per-axis map would turn into a negative scissor width/height). A GPU scissor is always axis-aligned,
@@ -590,12 +652,22 @@ class RenderContext extends h3d.impl.RenderContext {
 			var maxX = Math.max(Math.max(ax, bx), Math.max(cx, dx));
 			var minY = Math.min(Math.min(ay, by), Math.min(cy, dy));
 			var maxY = Math.max(Math.max(ay, by), Math.max(cy, dy));
-			engine.setRenderZone(
-				Std.int(minX + 1e-10),
-				Std.int(minY + 1e-10),
-				Std.int(maxX - minX + 1e-10),
-				Std.int(maxY - minY + 1e-10)
-			);
+			writeScissor(scissor, minX, minY, maxX - minX, maxY - minY, roundEdges);
+		}
+	}
+
+	static inline function writeScissor( scissor : Scissor, x : Float, y : Float, w : Float, h : Float, roundEdges : Bool ) {
+		if( roundEdges ) {
+			// Shared viewport edges round to the same pixel, including on odd-sized targets.
+			scissor.x = Math.round(x + 1e-10);
+			scissor.y = Math.round(y + 1e-10);
+			scissor.w = Math.round(x + w + 1e-10) - scissor.x;
+			scissor.h = Math.round(y + h + 1e-10) - scissor.y;
+		} else {
+			scissor.x = Std.int(x + 1e-10);
+			scissor.y = Std.int(y + 1e-10);
+			scissor.w = Std.int(w + 1e-10);
+			scissor.h = Std.int(h + 1e-10);
 		}
 	}
 
@@ -861,5 +933,10 @@ class RenderContext extends h3d.impl.RenderContext {
 	override function setCurrent() {
 		super.setCurrent();
 		needInitShaders = true;
+		// Scene3D can clear the scissor during its own rendering before returning here.
+		if( !hasRenderZone ) {
+			var clip = getViewportClip();
+			if( clip != null ) applyScissor(clip);
+		}
 	}
 }
