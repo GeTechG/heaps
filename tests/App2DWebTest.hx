@@ -47,14 +47,16 @@ class App2DWebTest extends TestEntry {
 		setScene(scene);
 		check(s2d == scene, "Scene replacement did not take effect");
 		s2d.camera.setRawViewport(0, 0, .5, 1);
+		s2d.camera.clipViewport = true;
 		right = new h2d.Camera(s2d);
 		right.setRawViewport(.5, 0, .5, 1);
+		right.clipViewport = true;
 
 		var layers = new h2d.Layers(s2d);
 		var green = new h2d.Bitmap(h2d.Tile.fromColor(0x00FF00, 20, 20));
 		green.setPosition(20, 12);
 		layers.add(green, 1);
-		var red = new h2d.Bitmap(h2d.Tile.fromColor(0xFF0000, 56, 38));
+		var red = new h2d.Bitmap(h2d.Tile.fromColor(0xFF0000, 80, 38));
 		red.setPosition(4, 4);
 		layers.add(red, 0);
 		target = new h3d.mat.Texture(4, 4, [Target]);
@@ -122,7 +124,7 @@ class App2DWebTest extends TestEntry {
 			check(pixel(offset + 24, 16) == 0x00FF00, '$label changed layer order at $offset');
 			check(pixel(offset + 48, 12) == 0x0000FF, '$label lost the render target sprite at $offset');
 		}
-		check(pixel((width >> 1) + 2, 6) == 0x101010, '$label lost the gap between viewports');
+		check(pixel((width >> 1) + 2, 6) == 0x101010, '$label did not clip the left viewport');
 		pixelHashes.push(haxe.crypto.Md5.make(haxe.io.Bytes.ofData(bytes.buffer)).toHex());
 		drawCounts.push(engine.drawCalls);
 	}
@@ -163,7 +165,7 @@ class App2DWebTest extends TestEntry {
 		var extension : WEBGLLoseContext = cast driver.gl.getExtension("WEBGL_lose_context");
 		check(extension != null, "WEBGL_lose_context is required");
 		canvas.addEventListener("webglcontextlost", event -> {
-			event.preventDefault();
+			check(event.defaultPrevented, "The driver did not allow WebGL context restoration");
 			check(driver.gl.isContextLost(), "The WebGL context was not lost");
 			haxe.Timer.delay(extension.restoreContext, 100);
 		}, {once: true});
@@ -174,6 +176,7 @@ class App2DWebTest extends TestEntry {
 	function restoredFrame() {
 		check(resetCount == 1, "The restored WebGL context did not reach the app reset hook");
 		capture("Restored frame");
+		check(driver.gl.getError() == GL.NO_ERROR, "The restored context reported a WebGL error");
 		check(pixelHashes[1] == pixelHashes[2], "Restored pixels differ from the frame before loss");
 		check(drawCounts[1] == drawCounts[2], "Restored draw count differs from the frame before loss");
 		report();
