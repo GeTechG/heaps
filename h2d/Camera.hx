@@ -171,13 +171,9 @@ class Camera {
 		Prepares RenderContext to render the camera contents and clips viewport if necessary. Should call `Camera.exit` afterwards.
 	**/
 	@:dox(hide) @:noCompletion public function enter( ctx : RenderContext ) {
+		if( clipViewport )
+			@:privateAccess ctx.pushViewportClip(viewX * scene.width, viewY * scene.height, viewW * scene.width, viewH * scene.height);
 		ctx.pushCamera(this);
-		if ( clipViewport ) {
-			var old = ctx.inFilter;
-			ctx.inFilter = null;
-			ctx.pushRenderZone(viewX * scene.width, viewY * scene.height, viewW * scene.width, viewH * scene.height);
-			ctx.inFilter = old;
-		}
 	}
 
 	/**
@@ -186,13 +182,9 @@ class Camera {
 		Causes RenderContext to restore the state prior to camera rendering. Should be called after `Camera.enter` when rendering is finished.
 	**/
 	@:dox(hide) @:noCompletion public function exit( ctx : RenderContext ) {
-		if ( clipViewport ) {
-			var old = ctx.inFilter;
-			ctx.inFilter = null;
-			ctx.popRenderZone();
-			ctx.inFilter = old;
-		}
+		if( clipViewport ) ctx.flush();
 		ctx.popCamera();
+		if( clipViewport ) @:privateAccess ctx.popViewportClip();
 	}
 
 	/**
