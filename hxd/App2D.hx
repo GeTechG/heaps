@@ -118,43 +118,49 @@ class App2D implements h3d.IDrawable {
 	}
 
 	function setup() {
+		setupApp(this);
+	}
+
+	@:allow(hxd.App)
+	static function setupApp(app : App2D, ?createExtraScene : Void -> hxd.SceneEvents.InteractiveScene) {
 		var initDone = false;
+		var engine = app.engine;
 		engine.onReady = staticHandler;
-		engine.onContextLost = onContextLost;
+		engine.onContextLost = app.onContextLost;
 		engine.onResized = function() {
-			if( s2d == null ) return; // if disposed
-			s2d.checkResize();
-			if( initDone ) onResize();
+			if( app.s2d == null ) return; // if disposed
+			app.s2d.checkResize();
+			if( initDone ) app.onResize();
 		};
-		setupScenes();
-		loadAssets(function() {
+		var extraScene = createExtraScene == null ? null : createExtraScene();
+		app.s2d = new h2d.Scene();
+		app.s2d.mark = app.mark;
+		app.sevents = new hxd.SceneEvents();
+		app.sevents.addScene(app.s2d);
+		if( extraScene != null ) app.sevents.addScene(extraScene);
+		app.loadAssets(function() {
 			initDone = true;
-			init();
+			app.init();
 			hxd.Timer.skip();
-			mainLoop();
-			hxd.System.setLoop(mainLoop);
-			engine.driver.present();
+			app.mainLoop();
+			hxd.System.setLoop(app.mainLoop);
+			app.engine.driver.present();
 			hxd.Key.initialize();
 		});
 	}
 
-	function setupScenes() {
-		s2d = new h2d.Scene();
-		s2d.mark = mark;
-		sevents = new hxd.SceneEvents();
-		sevents.addScene(s2d);
-	}
-
 	function dispose() {
-		engine.onResized = staticHandler;
-		engine.onContextLost = staticHandler;
-		isDisposed = true;
-		disposeScenes();
-		if( sevents != null ) sevents.dispose();
+		disposeApp(this);
 	}
 
-	function disposeScenes() {
-		if( s2d != null ) s2d.dispose();
+	@:allow(hxd.App)
+	static inline function disposeApp(app : App2D, ?disposeExtraScene : Void -> Void) {
+		app.engine.onResized = staticHandler;
+		app.engine.onContextLost = staticHandler;
+		app.isDisposed = true;
+		if( app.s2d != null ) app.s2d.dispose();
+		if( disposeExtraScene != null ) disposeExtraScene();
+		if( app.sevents != null ) app.sevents.dispose();
 	}
 
 	/**
@@ -182,18 +188,22 @@ class App2D implements h3d.IDrawable {
 	}
 
 	function mainLoop() {
-		hxd.Timer.update();
-		sevents.checkEvents();
-		if( isDisposed ) return;
-		update(hxd.Timer.dt);
-		if( isDisposed ) return;
-		var dt = hxd.Timer.dt; // fetch again in case it's been modified in update()
-		setSceneElapsedTime(dt);
-		engine.render(this);
+		runFrame(this);
 	}
 
-	function setSceneElapsedTime(dt : Float) {
-		if( s2d != null ) s2d.setElapsedTime(dt);
+	@:allow(hxd.App)
+	static inline function runFrame(app : App2D, ?setExtraElapsedTime : Float -> Void) {
+		hxd.Timer.update();
+		app.sevents.checkEvents();
+		if( !app.isDisposed ) {
+			app.update(hxd.Timer.dt);
+			if( !app.isDisposed ) {
+				var dt = hxd.Timer.dt; // fetch again in case it's been modified in update()
+				if( app.s2d != null ) app.s2d.setElapsedTime(dt);
+				if( setExtraElapsedTime != null ) setExtraElapsedTime(dt);
+				app.engine.render(app);
+			}
+		}
 	}
 
 	/**

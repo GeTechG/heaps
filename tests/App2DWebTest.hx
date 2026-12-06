@@ -43,6 +43,11 @@ class App2DWebTest extends TestEntry {
 		canvas = cast Browser.document.getElementById("webgl");
 		driver = cast engine.driver;
 		engine.backgroundColor = 0x101010;
+		setupScenes();
+		frameReady = initialFrame;
+	}
+
+	function setupScenes() {
 		var scene = new h2d.Scene();
 		setScene(scene);
 		check(s2d == scene, "Scene replacement did not take effect");
@@ -69,7 +74,6 @@ class App2DWebTest extends TestEntry {
 		}
 		var hit = new h2d.Interactive(20, 20, green);
 		hit.onPush = e -> clicks.push('${Std.int(e.relX)},${Std.int(e.relY)}');
-		frameReady = initialFrame;
 	}
 
 	override function onResize() {

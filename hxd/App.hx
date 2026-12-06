@@ -42,10 +42,8 @@ class App extends App2D {
 		this.s3d = s3d;
 	}
 
-	override function setupScenes() {
-		s3d = new h3d.scene.Scene();
-		super.setupScenes();
-		sevents.addScene(s3d);
+	override function setup() {
+		App2D.setupApp(this, () -> s3d = new h3d.scene.Scene());
 	}
 
 	override function onContextLost() {
@@ -61,14 +59,16 @@ class App extends App2D {
 		s3d.mark(name);
 	}
 
-	override function disposeScenes() {
-		super.disposeScenes();
-		if( s3d != null ) s3d.dispose();
+	override function dispose() {
+		App2D.disposeApp(this, () -> {
+			if( s3d != null ) s3d.dispose();
+		});
 	}
 
-	override function setSceneElapsedTime(dt : Float) {
-		super.setSceneElapsedTime(dt);
-		if( s3d != null ) s3d.setElapsedTime(dt);
+	override function mainLoop() {
+		App2D.runFrame(this, dt -> {
+			if( s3d != null ) s3d.setElapsedTime(dt);
+		});
 	}
 
 }
