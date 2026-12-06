@@ -36,4 +36,4 @@ Without `-D heaps_no_shader_live_reload`, Heaps SHALL continue to reload compati
 #### Scenario: Author edits a watched shader
 
 - **WHEN** an authoring build has hscript and registers the shader's local source path before constructing it
-- **THEN** changing the shader body in that file causes the baked shader data in use to be updated
+- **THEN** changing the shader body in that file updates the next shader instance used for rendering, including when the same constants were used before the edit
