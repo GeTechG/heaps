@@ -351,14 +351,22 @@ class LocalFileSystem implements FileSystem {
 		var exePath = pr == null ? null : pr.split("\\").join("/").split("/");
 		#end
 
-		if( exePath != null ) exePath.pop();
-		var froot = exePath == null ? baseDir : sys.FileSystem.fullPath(exePath.join("/") + "/" + baseDir);
+		var froot = baseDir;
+		if( exePath != null ) {
+			var path = isWindows ? baseDir.split("\\").join("/") : baseDir;
+			var absolute = path.charAt(0) == "/" || (isWindows && path.charAt(1) == ":" && path.charAt(2) == "/");
+			if( !absolute ) {
+				exePath.pop();
+				froot = exePath.join("/") + "/" + baseDir;
+			}
+			froot = sys.FileSystem.fullPath(froot);
+		}
 		if( froot == null || !sys.FileSystem.exists(froot) || !sys.FileSystem.isDirectory(froot) ) {
 			froot = sys.FileSystem.fullPath(baseDir);
 			if( froot == null || !sys.FileSystem.exists(froot) || !sys.FileSystem.isDirectory(froot) )
 				throw "Could not find dir " + dir;
 		}
-		baseDir = froot.split("\\").join("/");
+		baseDir = isWindows ? froot.split("\\").join("/") : froot;
 		if( !StringTools.endsWith(baseDir, "/") ) baseDir += "/";
 		convert = new FileConverter(baseDir, configuration);
 		root = new LocalEntry(this, "root", null, baseDir);
@@ -424,7 +432,7 @@ class LocalFileSystem implements FileSystem {
 			var f = sys.FileSystem.fullPath(baseDir + path);
 			if( f == null )
 				return null;
-			f = f.split("\\").join("/");
+			if( isWindows ) f = f.split("\\").join("/");
 			if( !check || ((!isWindows || (isWindows && f == baseDir + path)) && sys.FileSystem.exists(f) && checkPath(f)) ) {
 				e = new LocalEntry(this, path.split("/").pop(), path, f);
 				convert.run(e);
