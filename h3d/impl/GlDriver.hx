@@ -84,6 +84,7 @@ class GlDriver extends Driver {
 	#if js
 	var canvas : js.html.CanvasElement;
 	var mrtExt : { function drawBuffersWEBGL( colors : Array<Int> ) : Void; };
+	var restoringContext = false;
 	static var UID = 0;
 	public var gl : GL;
 	public static var ALLOW_WEBGL2 = true;
@@ -91,9 +92,9 @@ class GlDriver extends Driver {
 
 	#if (hlsdl||usegl)
 	var commonVA : VertexArray;
-	var onContextLost : Void -> Void;
 	#end
 
+	var onContextLost : Void -> Void;
 	var commonFB : Framebuffer;
 	var curAttribs : Array<Bool> = new Array<Bool>();
 	var maxIdxCurAttribs : Int = 0;
@@ -239,15 +240,7 @@ class GlDriver extends Driver {
 		drawMode = GL.TRIANGLES;
 
 		#if js
-		// make sure to enable extensions
-		makeFeatures();
-
-		// We need to get instanced rendering by it's ANGLE extension if we are using webgl1
-		if(hasFeature(InstancedRendering) && glES < 3) {
-			var extension:js.html.webgl.extension.ANGLEInstancedArrays =  cast gl.getExtension("ANGLE_instanced_arrays");
-			Reflect.setField(gl,"vertexAttribDivisor",extension.vertexAttribDivisorANGLE);
-			Reflect.setField(gl,"drawElementsInstanced",extension.drawElementsInstancedANGLE);
-		}
+		initWebGLExtensions();
 
 		// setup shader optim
 		hxsl.SharedShader.UNROLL_LOOPS = !hasFeature(ShaderModel3);
@@ -1448,10 +1441,18 @@ class GlDriver extends Driver {
 		for( i in 0...boundTextures.length )
 			if( boundTextures[i] == tt )
 				boundTextures[i] = null;
+		#if js
+		if( restoringContext && !gl.isTexture(tt.t) )
+			return;
+		#end
 		gl.deleteTexture(tt.t);
 	}
 
 	override function disposeBuffer( b : h3d.Buffer ) {
+		#if js
+		if( restoringContext && !gl.isBuffer(b.vbuf) )
+			return;
+		#end
 		gl.deleteBuffer(b.vbuf);
 	}
 
@@ -2128,13 +2129,23 @@ class GlDriver extends Driver {
 
 	override function init( onCreate : Bool -> Void, forceSoftware = false ) {
 		#if js
+		canvas.addEventListener("webglcontextlost", onWebGLContextLost);
+		canvas.addEventListener("webglcontextrestored", onWebGLContextRestored);
+		function create() {
+			if( gl.isContextLost() ) {
+				onContextLost = create;
+				return;
+			}
+			onContextLost = onCreate.bind(true);
+			onCreate(false);
+		}
 		// wait until all assets have properly load
 		if( js.Browser.document.readyState == 'complete' )
-			haxe.Timer.delay(onCreate.bind(false), 1);
+			haxe.Timer.delay(create, 1);
 		else {
 			function onLoad() {
 				js.Browser.window.removeEventListener("load", onLoad);
-				onCreate(false);
+				create();
 			}
 			js.Browser.window.addEventListener("load", onLoad);
 		}
@@ -2148,14 +2159,49 @@ class GlDriver extends Driver {
 		#end
 	}
 
-	#if (hlsdl||usegl)
+	#if js
+	function onWebGLContextLost( event : js.html.Event ) {
+		event.preventDefault();
+	}
+
+	function onWebGLContextRestored( event : js.html.Event ) {
+		// Engine recovery releases the old handles. WebGL rejects deleting them in the new context.
+		restoringContext = true;
+		try {
+			onContextReset();
+		} catch( e : Dynamic ) {
+			restoringContext = false;
+			throw e;
+		}
+		restoringContext = false;
+	}
+
+	override function dispose() {
+		canvas.removeEventListener("webglcontextlost", onWebGLContextLost);
+		canvas.removeEventListener("webglcontextrestored", onWebGLContextRestored);
+		onContextLost = null;
+	}
+
+	function initWebGLExtensions() {
+		mrtExt = null;
+		maxCompressedTexturesSupport = 0;
+		hasRGTCSupport = false;
+		makeFeatures();
+		if( glES < 3 && hasFeature(InstancedRendering) ) {
+			var extension : js.html.webgl.extension.ANGLEInstancedArrays = cast gl.getExtension("ANGLE_instanced_arrays");
+			Reflect.setField(gl, "vertexAttribDivisor", extension.vertexAttribDivisorANGLE);
+			Reflect.setField(gl, "drawElementsInstanced", extension.drawElementsInstancedANGLE);
+		}
+	}
+	#end
+
 	/**
-		Call when the GL context was replaced by a new one, as on SDL's `RenderDeviceReset` (Android may recreate its EGL context
-		when the application returns from the background): every GL object of the old context is gone. Resets the driver's state
+		Call after WebGL restoration or when the GL context was replaced, as on SDL's `RenderDeviceReset`.
+		Every GL object of the old context is gone. Resets the driver's state
 		for the new context, then runs the engine's context-lost path (`onCreate(true)`): its buffers and textures are disposed,
 		textures with `realloc` are reallocated on their next use, and `Engine.onContextLost` is called.
 	**/
-	public function onContextReset() {
+	#if !js public #end function onContextReset() {
 		// the old programs went with their context: forget them, their names may already belong to new objects
 		programs = new Map();
 		curShader = null;
@@ -2176,17 +2222,20 @@ class GlDriver extends Driver {
 		curTargets = [];
 		numTargets = 0;
 		commonFB = gl.createFramebuffer();
+		#if js
+		initWebGLExtensions();
+		#elseif (hlsdl||usegl)
 		if( glES == null ) {
 			commonVA = gl.createVertexArray();
 			gl.bindVertexArray(commonVA);
 			gl.enable(GL.TEXTURE_CUBE_MAP_SEAMLESS);
 		}
+		#end
 		gl.pixelStorei(GL.PACK_ALIGNMENT, 1);
 		gl.pixelStorei(GL.UNPACK_ALIGNMENT, 1);
 		if( onContextLost != null )
 			onContextLost();
 	}
-	#end
 
 	override function hasFeature( f : Feature ) : Bool {
 		return switch(f) {
