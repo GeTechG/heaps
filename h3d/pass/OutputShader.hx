@@ -20,7 +20,20 @@ class OutputShader {
 		globals.resetChannels();
 		for( s in shaders ) s.updateConstants(globals);
 		currentOutput.next = shaders;
-		var s = shaderCache.link(currentOutput, mode);
+		var s;
+		try {
+			#if (js && heaps_webgl_prelinked && !macro)
+			var driver = Std.downcast(h3d.Engine.getCurrent().driver, h3d.impl.GlDriver);
+			if( driver == null || driver.webShaderLibrary == null )
+				throw "Install the prelinked WebGL shader library before drawing";
+			s = driver.webShaderLibrary.resolve(driver.getWebShaderProfile(), currentOutput, mode);
+			#else
+			s = shaderCache.link(currentOutput, mode);
+			#end
+		} catch( e : Dynamic ) {
+			currentOutput.next = null;
+			throw e;
+		}
 		currentOutput.next = null;
 		return s;
 	}

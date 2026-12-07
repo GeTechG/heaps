@@ -53,6 +53,8 @@ class RuntimeShaderData {
 	public var kind : hxsl.Ast.FunctionKind;
 	public var data : Ast.ShaderData;
 	public var code : String;
+	/** GLSL names for prelinked vertex inputs, indexed by the runtime input variable id. **/
+	public var glInputNames : Map<Int,String>;
 	public var params : AllocParam;
 	public var paramsSize : Int;
 	public var globals : AllocGlobal;

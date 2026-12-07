@@ -304,6 +304,32 @@ class GlDriver extends Driver {
 		curBuffer = null;
 	}
 
+	#if (js && heaps_webgl_prelinked)
+	/** Install the exported library before the first draw. */
+	public var webShaderLibrary : hxsl.WebShaderLibrary;
+
+	/** The source profile used on this WebGL context. */
+	public function getWebShaderProfile() : hxsl.WebShaderLibrary.WebShaderProfile {
+		return glES >= 3 ? ES300 : ES100;
+	}
+
+	/**
+		Compile and link the installed library for this context during loading,
+		returning the number of newly prepared programs. Call again from
+		the context recovery hook to prepare the restored context before drawing.
+	**/
+	public function prepareWebShaders() {
+		if( webShaderLibrary == null )
+			throw "Install the prelinked WebGL shader library before preparation";
+		var prepared = 0;
+		for( shader in webShaderLibrary.getPrograms(getWebShaderProfile()) )
+			if( !programs.exists(shader.id) ) {
+				getProgram(shader);
+				prepared++;
+			}
+		return prepared;
+	}
+	#else
 	function makeCompiler() {
 		var glout = new ShaderCompiler();
 		glout.glES = glES;
@@ -313,10 +339,15 @@ class GlDriver extends Driver {
 		#end
 		return glout;
 	}
+	#end
 
 	override function getNativeShaderCode( shader : hxsl.RuntimeShader ) {
 		inline function compile( sh : hxsl.RuntimeShader.RuntimeShaderData ) {
+			#if (js && heaps_webgl_prelinked)
+			return sh.code;
+			#else
 			return sh.code ?? makeCompiler().run(sh.data);
+			#end
 		}
 		if( shader.mode == Compute )
 			return compile(shader.compute);
@@ -335,7 +366,7 @@ class GlDriver extends Driver {
 		return "OpenGL "+render;
 	}
 
-	function compileShader( glout : ShaderCompiler, shader : hxsl.RuntimeShader.RuntimeShaderData ) {
+	function compileShader( shader : hxsl.RuntimeShader.RuntimeShaderData ) {
 		var type = switch( shader.kind ) {
 		case Vertex: GL.VERTEX_SHADER;
 		case Fragment: GL.FRAGMENT_SHADER;
@@ -347,9 +378,6 @@ class GlDriver extends Driver {
 		default: throw "assert";
 		};
 		var s = gl.createShader(type);
-		if( shader.code == null ){
-			shader.code = glout.run(shader.data);
-		}
 		gl.shaderSource(s, shader.code);
 		gl.compileShader(s);
 		if ( gl.getShaderParameter(s, GL.COMPILE_STATUS) != cast 1 ) {
@@ -435,8 +463,10 @@ class GlDriver extends Driver {
 					Fix is to make sure HxSL will optimize the texture out.
 					Alternate fix is to improve HxSL so he does it on its own.
 				*/
-				if( loc == null )
-					throw "Texture "+rt.spec.instances[t.instance].shader.data.name+"."+t.name+" is missing from generated shader";
+				if( loc == null ) {
+					var owner = rt.spec == null || t.instance < 0 ? "" : rt.spec.instances[t.instance].shader.data.name + ".";
+					throw "Texture " + owner + t.name + " is missing from generated shader";
+				}
 				s.textures.push({ u : loc, t : curT, mode : mode });
 				index++;
 			}
@@ -528,18 +558,36 @@ class GlDriver extends Driver {
 		else if( vertexCount + fragmentCount > maxCombinedTexture )
 			error = 'Too many total textures in vertex and fragment. Current:${vertexCount + fragmentCount} Max:$maxCombinedTexture';
 		if( error != null )
-			throw error + " (" + [for( i in shader.spec.instances ) i.shader.data.name].join(",") + ")";
+			throw error + " (" + (shader.spec == null ? shader.signature : [for( i in shader.spec.instances ) i.shader.data.name].join(",")) + ")";
 	}
 
 	override function selectShader( shader : hxsl.RuntimeShader ) {
+		var p = getProgram(shader);
+		if( curShader == p ) return false;
+		setProgram(p);
+		return true;
+	}
+
+	function getProgram( shader : hxsl.RuntimeShader ) : CompiledProgram {
 		var p = programs.get(shader.id);
 		if( p == null ) {
 			checkTextureCount(shader);
 			p = new CompiledProgram();
+			#if (js && heaps_webgl_prelinked)
+			if( shader.vertex.code == null || shader.fragment == null || shader.fragment.code == null )
+				throw "WebGL shader stages must be prelinked";
+			var inputNames = shader.vertex.glInputNames;
+			#else
 			var glout = makeCompiler();
-			p.vertex = compileShader(glout,shader.vertex);
+			if( shader.vertex.code == null )
+				shader.vertex.code = glout.run(shader.vertex.data);
+			if( shader.fragment != null && shader.fragment.code == null )
+				shader.fragment.code = glout.run(shader.fragment.data);
+			var inputNames = glout.varNames;
+			#end
+			p.vertex = compileShader(shader.vertex);
 			if( shader.fragment != null )
-				p.fragment = compileShader(glout,shader.fragment);
+				p.fragment = compileShader(shader.fragment);
 
 			p.p = gl.createProgram();
 			#if ((hlsdl || usegl) && !hlmesa)
@@ -577,7 +625,7 @@ class GlDriver extends Driver {
 				*/
 				if( log == "" && shaderVersion > 130 && firstShader ) {
 					shaderVersion -= 10;
-					return selectShader(shader);
+					return getProgram(shader);
 				}
 				#end
 				throw "Program linkage failure: "+log+"\nVertex=\n"+shader.vertex.code+(shader.fragment == null ? "" : "\n\nFragment=\n"+shader.fragment.code);
@@ -593,7 +641,7 @@ class GlDriver extends Driver {
 				switch( v.kind ) {
 				case Input:
 					var t = hxd.BufferFormat.InputFormat.fromHXSL(v.type);
-					var index = gl.getAttribLocation(p.p, glout.varNames.exists(v.id) ? glout.varNames.get(v.id) : v.name);
+					var index = gl.getAttribLocation(p.p, inputNames.get(v.id) ?? v.name);
 					if( index < 0 )
 						continue;
 					if( index >= 32 )
@@ -626,9 +674,7 @@ class GlDriver extends Driver {
 			programs.set(shader.id, p);
 			shader.releaseData();
 		}
-		if( curShader == p ) return false;
-		setProgram(p);
-		return true;
+		return p;
 	}
 
 	#if hlsdl

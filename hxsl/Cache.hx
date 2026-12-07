@@ -113,12 +113,17 @@ class Cache {
 		Creates a shader that generate the output requested.
 	**/
 	public function getLinkShader( vars : Array<Output>, vertexOutputName = "output.position" ) {
-		var key = [for( v in vars ) Std.string(v)].join(",");
+		var key = haxe.Json.stringify(([vertexOutputName, [for( v in vars ) encodeOutput(v)]] : Array<Dynamic>));
 		var shader = linkShaders.get(key);
 		if( shader != null )
 			return shader;
 
-		var s = createLinkShader(key, vars, vertexOutputName);
+		var fragmentKey = [for( v in vars ) Std.string(v)].join(",");
+		// Retain the default output names used in existing desktop shader caches.
+		var s = createLinkShader(vertexOutputName == "output.position" ? fragmentKey : key, vars, vertexOutputName);
+		#if (sys || heaps_webgl_prelinked)
+		@:privateAccess s.webKey = "output:" + key;
+		#end
 		shader = std.Type.createEmptyInstance(Shader);
 		@:privateAccess shader.shader = s;
 		// createEmptyInstance skips the field initializers: null on dynamic targets such as eval
@@ -127,6 +132,23 @@ class Cache {
 		linkShaders.set(key, shader);
 		@:privateAccess shader.updateConstantsFinal(null);
 		return shader;
+	}
+
+	static function encodeOutput( output : Output ) : Array<Dynamic> {
+		var tag = output.getIndex();
+		return switch( output ) {
+		case Value(name, size): [tag, name, size];
+		case Const(value):
+			// Float display strings differ between the baking host and JavaScript.
+			var bits = haxe.io.FPHelper.doubleToI64(value);
+			[tag, bits.high, bits.low];
+		case Vec2(values) | Vec3(values) | Vec4(values):
+			[tag, [for( v in values ) encodeOutput(v)]];
+		case PackNormal(inner) | PackFloat(inner):
+			[tag, encodeOutput(inner)];
+		case Swiz(inner, components):
+			[tag, encodeOutput(inner), [for( c in components ) c.getIndex()]];
+		}
 	}
 
 	function createLinkShader( key : String, vars : Array<Output>, vertexOutputName ) : SharedShader {
@@ -237,7 +259,10 @@ class Cache {
 	}
 
 	@:noDebug
-	public function link( shaders : hxsl.ShaderList, mode : LinkMode ) {
+	public function link( shaders : hxsl.ShaderList, mode : LinkMode ) : RuntimeShader {
+		#if (js && heaps_webgl_prelinked && !macro)
+		throw "Runtime HXSL linking is unavailable in a prelinked WebGL build";
+		#else
 		#if heaps_mt_hxsl_cache
 		linkMutex.acquire();
 		#end
@@ -257,6 +282,7 @@ class Cache {
 		if( c.linked == null )
 			c.linked = compileRuntimeShader(shaders, mode);
 		return c.linked;
+		#end
 	}
 
 	/**
@@ -360,10 +386,14 @@ class Cache {
 	}
 
 	function compileRuntimeShader( shaders : hxsl.ShaderList, mode : LinkMode ) {
+		return compileShaderStack(shaders, mode);
+	}
+
+	function compileShaderStack( shaders : hxsl.ShaderList, mode : LinkMode, ?unrollLoops : Bool ) {
 		var shaderDatas = [];
 		var index = 0;
 		for( s in shaders ) {
-			var i = @:privateAccess s.instance;
+			var i = @:privateAccess (unrollLoops == null ? s.instance : s.shader.makeInstance(s.constBits, unrollLoops));
 			shaderDatas.push( { inst : i, p : s.priority, index : index++ } );
 		}
 		shaderDatas.reverse(); // default is reverse order
