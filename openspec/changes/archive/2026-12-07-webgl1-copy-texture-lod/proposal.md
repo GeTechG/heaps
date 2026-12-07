@@ -22,4 +22,4 @@ None.
 
 ## Impact
 
-The WebGL driver, fullscreen Copy shader, and WebGL prelinked browser tests change. Strict libraries declaring mipmapped or explicitly selected source mip copies bake the explicit Copy specialization.
+The WebGL driver, fullscreen Copy shader, and WebGL prelinked browser tests change. Strict libraries declaring copies of mipmapped sources bake the explicit Copy specialization.
