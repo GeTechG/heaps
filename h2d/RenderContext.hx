@@ -97,6 +97,9 @@ class RenderContext extends h3d.impl.RenderContext {
 	var fixedBuffer : h3d.Buffer;
 	var pass : h3d.mat.Pass;
 	var currentShaders : hxsl.ShaderList;
+	#if (js && heaps_webgl_prelinked)
+	var selectedPriorities : Array<Int> = [];
+	#end
 	var baseShaderList : hxsl.ShaderList;
 	var needInitShaders : Bool;
 	var currentObj : Drawable;
@@ -225,14 +228,21 @@ class RenderContext extends h3d.impl.RenderContext {
 	}
 
 	function initShaders( shaders ) {
-		needInitShaders = false;
-		currentShaders = shaders;
+		needInitShaders = true;
 		compiledShader = output.compileShaders(globals, shaders);
+		currentShaders = shaders;
+		#if (js && heaps_webgl_prelinked)
+		var index = 0;
+		for( s in shaders )
+			selectedPriorities[index++] = s.priority;
+		selectedPriorities.resize(index);
+		#end
 		var buffers = shaderBuffers;
 		buffers.grow(compiledShader);
 		fillGlobals(buffers, compiledShader);
 		engine.selectShader(compiledShader);
 		engine.uploadShaderBuffers(buffers, Globals);
+		needInitShaders = false;
 	}
 
 	/**
@@ -894,6 +904,11 @@ class RenderContext extends h3d.impl.RenderContext {
 		var shaderChanged = needInitShaders, paramsChanged = false;
 		var objShaders = obj.shaders;
 		var curShaders = currentShaders.next;
+		#if (js && heaps_webgl_prelinked)
+		var shaderIndex = 1; // the first priority belongs to Base2d
+		if( baseShader.priority != selectedPriorities[0] )
+			shaderChanged = true;
+		#end
 		while( objShaders != null && curShaders != null ) {
 			var s = objShaders.s;
 			var t = curShaders.s;
@@ -905,6 +920,10 @@ class RenderContext extends h3d.impl.RenderContext {
 			s.updateConstants(globals);
 			if( @:privateAccess s.instance != prevInst )
 				shaderChanged = true;
+			#if (js && heaps_webgl_prelinked)
+			if( s.priority != selectedPriorities[shaderIndex++] )
+				shaderChanged = true;
+			#end
 		}
 		if( objShaders != null || curShaders != null || baseShader.isRelative != isRelative || baseShader.hasUVPos != hasUVPos || baseShader.killAlpha != killAlpha )
 			shaderChanged = true;

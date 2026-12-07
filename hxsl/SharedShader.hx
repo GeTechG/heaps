@@ -48,6 +48,10 @@ class SharedShader {
 	var lastBits : Int;
 	var lastInstance : ShaderInstance;
 	var paramsCount : Int;
+	#if (sys || heaps_webgl_prelinked)
+	var webSource : String;
+	var webKey : String;
+	#end
 	#if (!macro && !heaps_no_shader_live_reload)
 	var file : hxd.fs.FileEntry;
 	var module : String;
@@ -59,12 +63,15 @@ class SharedShader {
 		globals = [];
 		if( src == "" )
 			return;
+		#if (sys || heaps_webgl_prelinked)
+		webSource = src;
+		#end
 		data = new hxsl.Serializer().unserialize(src);
 		for( v in data.vars )
 			initVarId(v);
 		data = compactMem(data);
 		initialize();
-		#if (!macro && !heaps_no_shader_live_reload)
+		#if (!macro && !heaps_no_shader_live_reload && !(js && heaps_webgl_prelinked))
 		this.module = module;
 		initLiveReload();
 		#end
@@ -152,7 +159,22 @@ class SharedShader {
 		}
 	}
 
-	function makeInstance( constBits : Int )  {
+	#if (sys || heaps_webgl_prelinked)
+	function getWebKey() {
+		if( webKey == null ) {
+			if( webSource == null ) throw "Shader " + data.name + " has no prelinkable source identity";
+			webKey = haxe.crypto.Sha256.encode(webSource);
+			webSource = null;
+		}
+		return webKey;
+	}
+	#end
+
+	function makeInstance( constBits : Int, ?unrollLoops : Bool ) {
+		#if (js && heaps_webgl_prelinked && !macro)
+		// Retain distinct specialization tokens for the ordinary 2D batching checks.
+		var i = new ShaderInstance(data);
+		#else
 		var eval = new hxsl.Eval();
 		var c = consts;
 		var buffers : Array<TVar> = [];
@@ -199,7 +221,7 @@ class SharedShader {
 			}
 		}
 		eval.inlineCalls = true;
-		eval.unrollLoops = UNROLL_LOOPS;
+		eval.unrollLoops = unrollLoops ?? UNROLL_LOOPS;
 		var edata = eval.eval(data);
 		edata = compactMem(edata);
 		var i = new ShaderInstance(edata);
@@ -209,7 +231,9 @@ class SharedShader {
 		paramsCount = 0;
 		for( v in data.vars )
 			addParam(eval, i, v);
-		instanceCache.set(constBits, i);
+		#end
+		if( unrollLoops == null )
+			instanceCache.set(constBits, i);
 		return i;
 	}
 
@@ -348,6 +372,10 @@ class SharedShader {
 		if( !mergeVars(data.vars, data2.vars) )
 			return false;
 		data = compactMem(data2);
+		#if (sys || heaps_webgl_prelinked)
+		webSource = new Serializer().serialize(data);
+		webKey = null;
+		#end
 		instanceCache = new Map();
 		lastInstance = null;
 		return true;
