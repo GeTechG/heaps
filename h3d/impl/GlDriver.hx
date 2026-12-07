@@ -2233,6 +2233,8 @@ class GlDriver extends Driver {
 		maxCompressedTexturesSupport = 0;
 		hasRGTCSupport = false;
 		makeFeatures();
+		if( glES < 3 )
+			gl.getExtension("EXT_shader_texture_lod");
 		if( glES < 3 && hasFeature(InstancedRendering) ) {
 			var extension : js.html.webgl.extension.ANGLEInstancedArrays = cast gl.getExtension("ANGLE_instanced_arrays");
 			Reflect.setField(gl, "vertexAttribDivisor", extension.vertexAttribDivisorANGLE);
