@@ -283,8 +283,8 @@ class ParticleGroup {
 		The gravity angle in radians. `0` points down.
 	**/
 	public var gravityAngle(default, set) : Float 	= 0;
-	@:noCompletion @:dox(hide) public var cosGravityAngle : Float;
-	@:noCompletion @:dox(hide) public var sinGravityAngle : Float;
+	@:noCompletion @:dox(hide) public var cosGravityAngle : Float = 1;
+	@:noCompletion @:dox(hide) public var sinGravityAngle : Float = 0;
 
 	/**
 		Initial particle rotation.
