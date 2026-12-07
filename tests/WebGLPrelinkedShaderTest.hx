@@ -22,6 +22,36 @@ private class FixtureMaterial extends hxsl.Shader {
 	};
 }
 
+private class FixtureVertexLod extends hxsl.Shader {
+	static var SRC = {
+		var input : { uv : Vec2 };
+		var pixelColor : Vec4;
+		var vertexTint : Vec3;
+		@param var image : Sampler2D;
+		@param var cube : SamplerCube;
+		function vertex() {
+			vertexTint = image.getLod(input.uv, 0.0).rgb + cube.getLod(vec3(1, 0, 0), 0.0).rgb;
+		}
+		function fragment() {
+			pixelColor.rgb *= vertexTint;
+		}
+	};
+}
+
+#if sys
+private class FixtureFragmentLod extends hxsl.Shader {
+	static var SRC = {
+		var pixelColor : Vec4;
+		var calculatedUV : Vec2;
+		@param var image : Sampler2D;
+		@param var cube : SamplerCube;
+		function fragment() {
+			pixelColor.rgb *= image.getLod(calculatedUV, 0.0).rgb + cube.getLod(vec3(1, 0, 0), 0.0).rgb;
+		}
+	};
+}
+#end
+
 private class FixtureAlias extends hxsl.Shader {
 	static var SRC = {
 		var pixelColor : Vec4;
@@ -112,6 +142,7 @@ class WebGLPrelinkedShaderTest #if js extends hxd.App2D #end {
 		b.gain = reverse ? 0.1 : 0.4;
 		var special = new FixtureMaterial();
 		special.invert = true;
+		var relative = #if heaps_emit_tile_buffering false #else true #end;
 		var entries : Array<() -> Void> = [
 			() -> builder.add2D(profile, globals, null),
 			() -> builder.add2D(profile, globals, null, true, true),
@@ -119,6 +150,7 @@ class WebGLPrelinkedShaderTest #if js extends hxd.App2D #end {
 			() -> builder.add(profile, globals, tileStack(a)),
 			() -> builder.add(profile, globals, tileStack(b)),
 			() -> builder.add(profile, globals, tileStack(special)),
+			() -> builder.add2D(profile, globals, new ShaderList(new FixtureVertexLod()), relative, relative),
 			() -> builder.add(profile, globals, tileStack(a), constantOutput()),
 			() -> builder.add2D(profile, globals, @:privateAccess particles.shaders, true),
 			() -> builder.add(profile, globals, new ShaderList(filter)),
@@ -196,6 +228,20 @@ class WebGLPrelinkedShaderTest #if js extends hxd.App2D #end {
 		distinct(profile, stack, defaultOutput);
 	}
 
+	static function verifyFragmentLod( profile : WebShaderProfile ) {
+		var builder = new WebShaderLibraryBuilder();
+		builder.add2D(profile, new hxsl.Globals(), new ShaderList(new FixtureFragmentLod()));
+		var source : String = haxe.Json.parse(builder.save()).programs[0].fragment;
+		var extension = "#extension GL_EXT_shader_texture_lod : enable";
+		if( profile == ES100 ) {
+			check(source.indexOf(extension) >= 0 && source.indexOf("texture2DLodEXT(") >= 0 && source.indexOf("textureCubeLodEXT(") >= 0,
+				"ES 100 fragment LOD must use the extension builtins");
+		} else {
+			check(source.indexOf(extension) < 0 && source.split("textureLod(").length == 3,
+				"ES 300 fragment LOD must use core textureLod for both samplers");
+		}
+	}
+
 	static function main() {
 		var args = Sys.args();
 		var profile = switch( args[1] ) {
@@ -205,6 +251,7 @@ class WebGLPrelinkedShaderTest #if js extends hxd.App2D #end {
 		};
 		sys.io.File.saveContent(args[0], bake(profile, args[2] == "reverse"));
 		verifyKeys(profile);
+		verifyFragmentLod(profile);
 	}
 	#elseif js
 	var driver : h3d.impl.GlDriver;
@@ -272,6 +319,15 @@ class WebGLPrelinkedShaderTest #if js extends hxd.App2D #end {
 		special.overlay = material.overlay;
 		special.invert = true;
 		attach(specialized, special);
+
+		var lod = new FixtureVertexLod();
+		lod.image = material.overlay;
+		lod.cube = new h3d.mat.Texture(1, 1, [Cube]);
+		lod.cube.realloc = () -> lod.cube.clear(0x0000FF);
+		lod.cube.realloc();
+		var lodBitmap = new h2d.Bitmap(tile, s2d);
+		lodBitmap.setPosition(100, 4);
+		lodBitmap.addShader(lod);
 
 		var filtered = new h2d.Bitmap(h2d.Tile.fromColor(0xFF0000, 24, 24), s2d);
 		filtered.setPosition(4, 36);
@@ -411,6 +467,8 @@ class WebGLPrelinkedShaderTest #if js extends hxd.App2D #end {
 		check(sampled[3] != 0 && sampled[3] >> 16 == (sampled[3] & 255), "Color matrix did not produce gray");
 		check(sampled[4] == 0x0000FF && particlePixels > 0,
 			"Sprite batching or particles did not draw: " + sampled);
+		var lodColor = pixel(106, 10);
+		check(lodColor == 0xFF00FF, "Unexpected vertex LOD color: " + StringTools.hex(lodColor, 6));
 		colors.push(sampled);
 		hashes.push(haxe.crypto.Md5.make(haxe.io.Bytes.ofData(bytes.buffer)).toHex());
 		drawCalls.push(e.drawCalls);
