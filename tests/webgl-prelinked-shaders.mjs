@@ -49,6 +49,7 @@ function instrument() {
 		const gl = getContext.apply(this, args);
 		if (!gl || !['webgl', 'webgl2', 'experimental-webgl'].includes(args[0]) || installed.has(gl)) return gl;
 		installed.add(gl);
+		const es100 = args[0] !== 'webgl2';
 		const debug = gl.getExtension('WEBGL_debug_renderer_info');
 		window.fixtureGpu = gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
 		const programs = new WeakMap();
@@ -63,6 +64,23 @@ function instrument() {
 			const value = run(...args);
 			return { value, ms: performance.now() - start };
 		}
+		hook('getExtension', (run, args) => {
+			if (args[0].toLowerCase() === 'ext_shader_texture_lod')
+				throw new Error('The vertex LOD fixture must link without enabling EXT_shader_texture_lod');
+			return run(...args);
+		});
+		hook('shaderSource', (run, [shader, source]) => {
+			if (/#extension\s+GL_EXT_shader_texture_lod\b/.test(source))
+				throw new Error('The vertex LOD fixture must emit extension-free GLSL');
+			if (source.includes('vertexTint_varying') && source.includes('gl_Position')) {
+				const explicitLod = es100
+					? /\btexture2DLod\s*\(/.test(source) && /\btextureCubeLod\s*\(/.test(source)
+					: [...source.matchAll(/\btextureLod\s*\(/g)].length === 2;
+				if (!explicitLod) throw new Error('The vertex LOD fixture must sample both textures at explicit LOD');
+				window.fixtureVertexLodChecked = true;
+			}
+			return run(shader, source);
+		});
 		hook('compileShader', (run, args) => {
 			const { value, ms } = measure(run, args);
 			shaders.set(args[0], { compileMs: ms });
@@ -146,11 +164,13 @@ async function run(arm, script, profile, data) {
 				await page.waitForFunction(() => window.fixtureResult, null, { timeout: 12_000 });
 				return await page.evaluate(() => ({
 					...window.fixtureResult, programs: window.fixturePrograms, gpu: window.fixtureGpu,
+					vertexLodChecked: window.fixtureVertexLodChecked,
 				}));
 			})(),
 		]);
 		if (arm === 'retry-miss') return;
 		assert.equal(result.profile, profile, `${arm} WebGL profile`);
+		assert.equal(result.vertexLodChecked, true, `${arm} submitted the vertex LOD shader`);
 		console.log(JSON.stringify({ arm, chromium: browser.version(), ...result }));
 		return result;
 	} finally {

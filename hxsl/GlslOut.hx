@@ -332,9 +332,11 @@ class GlslOut {
 		case TextureLod:
 			switch( args[0].t ) {
 			case TSampler(T2D,_), TChannel(_) if( isES2 ):
+				if( isVertex ) return "texture2DLod";
 				decl("#extension GL_EXT_shader_texture_lod : enable");
 				return "texture2DLodEXT";
 			case TSampler(TCube,_) if( isES2 ):
+				if( isVertex ) return "textureCubeLod";
 				decl("#extension GL_EXT_shader_texture_lod : enable");
 				return "textureCubeLodEXT";
 			default:
