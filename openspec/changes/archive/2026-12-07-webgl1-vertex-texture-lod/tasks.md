@@ -2,7 +2,7 @@
 
 ## 1. GLSL ES texture LOD
 
-- [ ] 1.1 Fix stage selection in the shared GLSL emitter and extend the WebGL fixture. Run `node tests/webgl-prelinked-shaders.mjs` to verify source emission and browser linking in the ordinary and prelinked paths.
+- [x] 1.1 Fix stage selection in the shared GLSL emitter and extend the WebGL fixture. Run `node tests/webgl-prelinked-shaders.mjs` to verify source emission and browser linking in the ordinary and prelinked paths.
 
 ## Workflow follow-up
 
