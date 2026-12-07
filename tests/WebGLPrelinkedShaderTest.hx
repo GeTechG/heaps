@@ -1,5 +1,6 @@
 // Run with the pinned compiler and node tests/webgl-prelinked-shaders.mjs.
 // Standalone bake: haxe -lib heaps -cp tests -D heaps_emit_tile_buffering --run WebGLPrelinkedShaderTest /tmp/web-shaders.json 100
+import h3d.pass.Copy;
 import hxsl.WebShaderLibrary;
 import hxsl.ShaderList;
 #if js
@@ -129,7 +130,7 @@ class WebGLPrelinkedShaderTest #if js extends hxd.App2D #end {
 	}
 
 	#if sys
-	static function bake( profile : WebShaderProfile, reverse : Bool ) {
+	static function bake( profile : WebShaderProfile, reverse : Bool, mipCopy : Bool ) {
 		if( reverse ) hxsl.Globals.allocID("preexisting.export.global");
 		var builder = new WebShaderLibraryBuilder();
 		var globals = new hxsl.Globals();
@@ -154,7 +155,13 @@ class WebGLPrelinkedShaderTest #if js extends hxd.App2D #end {
 			() -> builder.add(profile, globals, tileStack(a), constantOutput()),
 			() -> builder.add2D(profile, globals, @:privateAccess particles.shaders, true),
 			() -> builder.add(profile, globals, new ShaderList(filter)),
+			() -> builder.add(profile, globals, new ShaderList(new Copy().shader)),
 		];
+		if( mipCopy ) {
+			var copy = new Copy();
+			copy.shader.explicitLod = true;
+			entries.push(() -> builder.add(profile, globals, new ShaderList(copy.shader)));
+		}
 		if( reverse ) entries.reverse();
 		for( add in entries ) add();
 		a.gain = 0.6;
@@ -249,7 +256,7 @@ class WebGLPrelinkedShaderTest #if js extends hxd.App2D #end {
 		case "300": ES300;
 		default: throw "Pass the output path and profile (100 or 300)";
 		};
-		sys.io.File.saveContent(args[0], bake(profile, args[2] == "reverse"));
+		sys.io.File.saveContent(args[0], bake(profile, args.contains("reverse"), args.contains("mip-copy")));
 		verifyKeys(profile);
 		verifyFragmentLod(profile);
 	}
@@ -473,6 +480,45 @@ class WebGLPrelinkedShaderTest #if js extends hxd.App2D #end {
 		hashes.push(haxe.crypto.Md5.make(haxe.io.Bytes.ofData(bytes.buffer)).toHex());
 		drawCalls.push(e.drawCalls);
 		switches.push(e.shaderSwitches);
+		verifyCopy();
+	}
+
+	function verifyCopy() {
+		var target = new h3d.mat.Texture(1, 1, [Target]);
+		function targetColor() {
+			var pixels = target.capturePixels();
+			var color = pixels.getPixel(0, 0) & 0xFFFFFF;
+			pixels.dispose();
+			return color;
+		}
+		function copyColor( source : h3d.mat.Texture, ?fromMip : Int ) {
+			// A blend mode exercises the fullscreen shader instead of a driver copy.
+			Copy.run(source, target, Alpha, null, null, null, fromMip);
+			return targetColor();
+		}
+		check(copyColor(h3d.mat.Texture.fromColor(0x00FF00)) == 0x00FF00, "Single-level Copy lost its source color");
+		if( js.Browser.location.search.indexOf("mipCopy=1") >= 0 ) {
+			var source = new h3d.mat.Texture(4, 4, [MipMapped, ManualMipMapGen]);
+			var mipColors = [0xFFFF0000, 0xFF0000FF, 0xFF00FFFF];
+			for( level in 0...source.mipLevels ) {
+				var size = source.width >> level;
+				var pixels = hxd.Pixels.alloc(size, size, RGBA);
+				pixels.clear(mipColors[level]);
+				source.uploadPixels(pixels, level);
+				pixels.dispose();
+			}
+			var direct = new Copy();
+			direct.shader.texture = source;
+			engine.pushTarget(target, 0, 0, NotBound);
+			direct.render();
+			engine.popTarget();
+			check(targetColor() == 0xFF0000, "Direct Copy selected a minified level");
+			check(copyColor(source) == 0xFF0000, "Mipmapped Copy selected a minified level");
+			if( @:privateAccess driver.shaderVersion == 300 )
+				check(copyColor(source, 1) == 0x0000FF, "Copy lost its requested source mip");
+			source.dispose();
+		}
+		target.dispose();
 	}
 
 	function report() {

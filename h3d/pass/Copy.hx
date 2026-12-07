@@ -72,8 +72,12 @@ private class CopyShader extends h3d.shader.ScreenShader {
 
 	static var SRC = {
 		@param var texture : Sampler2D;
+		@const var explicitLod : Bool;
 		function fragment() {
-			pixelColor = texture.getLod(calculatedUV, 0.0);
+			if( explicitLod )
+				pixelColor = texture.getLod(calculatedUV, 0.0);
+			else
+				pixelColor = texture.get(calculatedUV);
 		}
 	}
 }
@@ -82,6 +86,12 @@ class Copy extends ScreenFx<CopyShader> {
 
 	public function new() {
 		super(new CopyShader());
+	}
+
+	override function render() {
+		var texture = shader.texture;
+		shader.explicitLod = texture != null && texture.mipLevels > 1;
+		super.render();
 	}
 
 	public function apply( from, to, ?blend : h3d.mat.BlendMode, ?customPass : h3d.mat.Pass, ?layer :Int, ?toMip :Int, ?fromMip :Int) {

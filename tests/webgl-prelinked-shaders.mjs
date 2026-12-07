@@ -41,10 +41,11 @@ async function build(strict) {
 	return { file: `${name}.js`, ...size(result.code) };
 }
 
-function instrument() {
+function instrument(fragmentLod) {
 	const getContext = HTMLCanvasElement.prototype.getContext;
 	const installed = new WeakSet();
 	window.fixturePrograms = [];
+	window.fixtureLodExtensionQueries = 0;
 	HTMLCanvasElement.prototype.getContext = function (...args) {
 		const gl = getContext.apply(this, args);
 		if (!gl || !['webgl', 'webgl2', 'experimental-webgl'].includes(args[0]) || installed.has(gl)) return gl;
@@ -65,13 +66,17 @@ function instrument() {
 			return { value, ms: performance.now() - start };
 		}
 		hook('getExtension', (run, args) => {
-			if (args[0].toLowerCase() === 'ext_shader_texture_lod')
-				throw new Error('The vertex LOD fixture must link without enabling EXT_shader_texture_lod');
-			return run(...args);
+			if (args[0].toLowerCase() !== 'ext_shader_texture_lod') return run(...args);
+			window.fixtureLodExtensionQueries++;
+			if (!fragmentLod) return null;
+			const extension = run(...args);
+			if (!extension) throw new Error('This browser run requires EXT_shader_texture_lod');
+			return extension;
 		});
 		hook('shaderSource', (run, [shader, source]) => {
-			if (/#extension\s+GL_EXT_shader_texture_lod\b/.test(source))
-				throw new Error('The vertex LOD fixture must emit extension-free GLSL');
+			if ((source.includes('gl_Position') || !es100 || !fragmentLod) &&
+				/#extension\s+GL_EXT_shader_texture_lod\b/.test(source))
+				throw new Error('Unexpected fragment LOD extension in submitted GLSL');
 			if (source.includes('vertexTint_varying') && source.includes('gl_Position')) {
 				const explicitLod = es100
 					? /\btexture2DLod\s*\(/.test(source) && /\btextureCubeLod\s*\(/.test(source)
@@ -133,7 +138,7 @@ function instrument() {
 	};
 }
 
-async function run(arm, script, profile, data) {
+async function run(arm, script, profile, data, fragmentLod = true) {
 	const pageFile = join(tmp, 'fixture.html');
 	const preload = data ? `<script>globalThis.fixtureLibrary = ${JSON.stringify(data)};</script>` : '';
 	writeFileSync(pageFile, `<!doctype html><meta charset="utf-8">
@@ -147,9 +152,10 @@ async function run(arm, script, profile, data) {
 	try {
 		const page = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1 });
 		await page.bringToFront();
-		await page.addInitScript(instrument);
+		await page.addInitScript(instrument, fragmentLod);
 		const url = pathToFileURL(pageFile);
 		url.searchParams.set('profile', profile);
+		if (fragmentLod) url.searchParams.set('mipCopy', '1');
 		if (arm === 'prepared') url.searchParams.set('warm', '1');
 		if (arm === 'priority-change') url.searchParams.set('priorityChange', '1');
 		if (arm === 'retry-miss') url.searchParams.set('retryMiss', '1');
@@ -165,13 +171,15 @@ async function run(arm, script, profile, data) {
 				return await page.evaluate(() => ({
 					...window.fixtureResult, programs: window.fixturePrograms, gpu: window.fixtureGpu,
 					vertexLodChecked: window.fixtureVertexLodChecked,
+					lodExtensionQueries: window.fixtureLodExtensionQueries,
 				}));
 			})(),
 		]);
 		if (arm === 'retry-miss') return;
 		assert.equal(result.profile, profile, `${arm} WebGL profile`);
 		assert.equal(result.vertexLodChecked, true, `${arm} submitted the vertex LOD shader`);
-		console.log(JSON.stringify({ arm, chromium: browser.version(), ...result }));
+		assert.equal(result.lodExtensionQueries, profile === 100 ? 2 : 0, `${arm} initial and restored context extension queries`);
+		console.log(JSON.stringify({ arm, fragmentLod, chromium: browser.version(), ...result }));
 		return result;
 	} finally {
 		await browser.close();
@@ -181,21 +189,22 @@ async function run(arm, script, profile, data) {
 try {
 	const dynamic = await build(false);
 	const strict = await build(true);
-	for (const profile of [100, 300]) {
+	for (const [profile, fragmentLod] of [[100, false], [100, true], [300, true]]) {
 		const output = join(tmp, `shaders-${profile}.json`);
 		const reverse = join(tmp, 'reverse.json');
-		haxe('--run', fixture, output, String(profile));
-		haxe('--run', fixture, reverse, String(profile), 'reverse');
+		const bakeArgs = [String(profile), ...(fragmentLod ? ['mip-copy'] : [])];
+		haxe('--run', fixture, output, ...bakeArgs);
+		haxe('--run', fixture, reverse, ...bakeArgs, 'reverse');
 		const data = readFileSync(output, 'utf8');
 		assert.equal(data, readFileSync(reverse, 'utf8'), `deterministic ES ${profile} bundle`);
 		const library = size(data);
 		console.log(JSON.stringify({
-			profile, dynamic, strict, library,
+			profile, fragmentLod, dynamic, strict, library,
 			strictTotal: { raw: strict.raw + library.raw, brotli: strict.brotli + library.brotli },
 		}));
-		const baseline = await run('dynamic', dynamic.file, profile, null);
-		const cold = await run('cold', strict.file, profile, data);
-		const prepared = await run('prepared', strict.file, profile, data);
+		const baseline = await run('dynamic', dynamic.file, profile, null, fragmentLod);
+		const cold = await run('cold', strict.file, profile, data, fragmentLod);
+		const prepared = await run('prepared', strict.file, profile, data, fragmentLod);
 		for (const variant of [cold, prepared]) {
 			for (const field of ['hashes', 'colors', 'drawCalls', 'switches'])
 				assert.deepEqual(variant[field], baseline[field], `ES ${profile} ${field}`);
