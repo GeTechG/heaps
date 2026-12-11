@@ -1,5 +1,5 @@
 // Run from the checkout with Node, Playwright with Chromium, and Terser installed.
-// PLAYWRIGHT_MODULE and TERSER_MODULE can point to packages installed outside the checkout.
+// PLAYWRIGHT_MODULE, TERSER_MODULE, CHROMIUM, and HL can point to packages or binaries outside the checkout.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,6 +19,47 @@ const fixture = 'WebGLPrelinkedShaderTest';
 
 function haxe(...args) {
 	execFileSync('.haxe/haxe', [...common, ...args], { env, timeout: 45_000, stdio: 'inherit' });
+}
+
+function resolveHl() {
+	if (process.env.HL) return process.env.HL;
+	try {
+		execFileSync('hl', ['--version'], { stdio: 'ignore', timeout: 5_000 });
+		return 'hl';
+	} catch {
+		return null;
+	}
+}
+
+function verifyHashLinkGating() {
+	const minSource = join(tmp, 'MinHl.hx');
+	const minOut = join(tmp, 'min.hl');
+	writeFileSync(minSource, [
+		'class MinHl extends hxd.App {',
+		'\toverride function init() {',
+		'\t\tnew h2d.Bitmap(h2d.Tile.fromColor(0xFFFFFF, 8, 8), s2d);',
+		'\t}',
+		'\tstatic function main() new MinHl();',
+		'}',
+	].join('\n'));
+	execFileSync('.haxe/haxe', ['-lib', 'heaps', '-lib', 'hlsdl', '-cp', tmp, '-main', 'MinHl', '-hl', minOut],
+		{ env, timeout: 45_000, stdio: 'inherit' });
+	const bytecode = readFileSync(minOut);
+	const ascii = bytecode.toString('latin1');
+	const utf16 = bytecode.toString('utf16le');
+	for (const forbidden of [
+		'Sha256', 'getWebKey', 'webSource', 'webKey', 'prelinkable source identity',
+		'encodeOutput', 'glInputNames', 'compileShaderStack', 'WebShaderLibrary',
+	]) {
+		assert.equal(ascii.includes(forbidden) || utf16.includes(forbidden), false,
+			`Ordinary HL build must not retain ${forbidden}`);
+	}
+	// HashLink offline bakers opt in via -D heaps_webgl_prelinked.
+	const baker = join(tmp, 'baker.hl');
+	haxe('-main', fixture, '-D', 'heaps_webgl_prelinked', '-hl', baker);
+	const hlBin = resolveHl();
+	console.log(JSON.stringify({ hashlinkPlainBytes: bytecode.length, hlRuntime: hlBin !== null }));
+	return { baker, hlBin };
 }
 
 function size(bytes) {
@@ -187,6 +228,7 @@ async function run(arm, script, profile, data, fragmentLod = true) {
 }
 
 try {
+	const hlBaker = verifyHashLinkGating();
 	const dynamic = await build(false);
 	const strict = await build(true);
 	for (const [profile, fragmentLod] of [[100, false], [100, true], [300, true]]) {
@@ -197,6 +239,15 @@ try {
 		haxe('--run', fixture, reverse, ...bakeArgs, 'reverse');
 		const data = readFileSync(output, 'utf8');
 		assert.equal(data, readFileSync(reverse, 'utf8'), `deterministic ES ${profile} bundle`);
+		if (hlBaker.hlBin) {
+			const hlOut = join(tmp, `hl-shaders-${profile}.json`);
+			const hlReverse = join(tmp, 'hl-reverse.json');
+			execFileSync(hlBaker.hlBin, [hlBaker.baker, hlOut, ...bakeArgs], { env, timeout: 45_000, stdio: 'inherit' });
+			execFileSync(hlBaker.hlBin, [hlBaker.baker, hlReverse, ...bakeArgs, 'reverse'], { env, timeout: 45_000, stdio: 'inherit' });
+			const hlData = readFileSync(hlOut, 'utf8');
+			assert.equal(hlData, readFileSync(hlReverse, 'utf8'), `deterministic HL ES ${profile} bundle`);
+			assert.deepStrictEqual(JSON.parse(hlData), JSON.parse(data), `HL ES ${profile} bundle matches eval`);
+		}
 		const library = size(data);
 		console.log(JSON.stringify({
 			profile, fragmentLod, dynamic, strict, library,

@@ -8,6 +8,7 @@ enum abstract WebShaderProfile(Int) to Int {
 	var ES300 = 300;
 }
 
+#if (eval || heaps_webgl_prelinked)
 private typedef PackedGlobal = {
 	var path : String;
 	var pos : Int;
@@ -54,6 +55,7 @@ private typedef PackedLibrary = {
 	var programs : Array<PackedProgram>;
 	var variants : Array<PackedVariant>;
 }
+#end
 
 /**
 	Prelinked shader variants for `-D heaps_webgl_prelinked` on JavaScript.
@@ -64,6 +66,7 @@ private typedef PackedLibrary = {
 @:access(hxsl.Shader)
 @:access(hxsl.SharedShader)
 class WebShaderLibrary {
+	#if (eval || heaps_webgl_prelinked)
 	static inline var VERSION = 1;
 
 	var variants : Map<String,RuntimeShader> = new Map();
@@ -153,7 +156,6 @@ class WebShaderLibrary {
 		return stage;
 	}
 
-	#if (sys || heaps_webgl_prelinked)
 	static function makeKey( profile : WebShaderProfile, shaders : ShaderList, mode : LinkMode ) {
 		var stack : Array<Array<Dynamic>> = [
 			for( s in shaders ) {
@@ -179,7 +181,6 @@ class WebShaderLibrary {
 		}
 		return r;
 	}
-	#end
 
 	/** Iterate one runtime shader per driver program for the given context profile. **/
 	public function getPrograms( profile : WebShaderProfile ) : Iterator<RuntimeShader> {
@@ -187,14 +188,17 @@ class WebShaderLibrary {
 		if( list == null ) throw "No prelinked WebGL shader programs for GLSL ES " + profile;
 		return list.iterator();
 	}
+	#end
 }
 
-#if sys
+#if (eval || (sys && heaps_webgl_prelinked))
 /**
-	Offline exporter for explicit WebGL shader declarations. Supply representative
-	shader instances and globals with the specialization constants set as at draw
-	time. Uniform values need no declarations. Add each reachable combination,
-	including late scenes, particle state and fullscreen filter passes.
+	Offline exporter for explicit WebGL shader declarations. Available on `eval`
+	by default and on HashLink (compiled `sys` builds) with `-D heaps_webgl_prelinked`.
+	Supply representative shader instances and globals with the specialization
+	constants set as at draw time. Uniform values need no declarations. Add each
+	reachable combination, including late scenes, particle state and fullscreen
+	filter passes.
 **/
 @:access(hxsl.Cache)
 @:access(hxsl.WebShaderLibrary)

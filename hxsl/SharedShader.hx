@@ -48,7 +48,7 @@ class SharedShader {
 	var lastBits : Int;
 	var lastInstance : ShaderInstance;
 	var paramsCount : Int;
-	#if (sys || heaps_webgl_prelinked)
+	#if (eval || heaps_webgl_prelinked)
 	var webSource : String;
 	var webKey : String;
 	#end
@@ -63,7 +63,7 @@ class SharedShader {
 		globals = [];
 		if( src == "" )
 			return;
-		#if (sys || heaps_webgl_prelinked)
+		#if (eval || heaps_webgl_prelinked)
 		webSource = src;
 		#end
 		data = new hxsl.Serializer().unserialize(src);
@@ -159,7 +159,7 @@ class SharedShader {
 		}
 	}
 
-	#if (sys || heaps_webgl_prelinked)
+	#if (eval || heaps_webgl_prelinked)
 	function getWebKey() {
 		if( webKey == null ) {
 			if( webSource == null ) throw "Shader " + data.name + " has no prelinkable source identity";
@@ -170,7 +170,7 @@ class SharedShader {
 	}
 	#end
 
-	function makeInstance( constBits : Int, ?unrollLoops : Bool ) {
+	function makeInstance( constBits : Int #if (eval || heaps_webgl_prelinked), ?unrollLoops : Bool #end ) {
 		#if (js && heaps_webgl_prelinked && !macro)
 		// Retain distinct specialization tokens for the ordinary 2D batching checks.
 		var i = new ShaderInstance(data);
@@ -221,7 +221,11 @@ class SharedShader {
 			}
 		}
 		eval.inlineCalls = true;
+		#if (eval || heaps_webgl_prelinked)
 		eval.unrollLoops = unrollLoops ?? UNROLL_LOOPS;
+		#else
+		eval.unrollLoops = UNROLL_LOOPS;
+		#end
 		var edata = eval.eval(data);
 		edata = compactMem(edata);
 		var i = new ShaderInstance(edata);
@@ -232,7 +236,9 @@ class SharedShader {
 		for( v in data.vars )
 			addParam(eval, i, v);
 		#end
+		#if (eval || heaps_webgl_prelinked)
 		if( unrollLoops == null )
+		#end
 			instanceCache.set(constBits, i);
 		return i;
 	}
@@ -372,7 +378,7 @@ class SharedShader {
 		if( !mergeVars(data.vars, data2.vars) )
 			return false;
 		data = compactMem(data2);
-		#if (sys || heaps_webgl_prelinked)
+		#if (eval || heaps_webgl_prelinked)
 		webSource = new Serializer().serialize(data);
 		webKey = null;
 		#end

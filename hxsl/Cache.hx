@@ -113,6 +113,7 @@ class Cache {
 		Creates a shader that generate the output requested.
 	**/
 	public function getLinkShader( vars : Array<Output>, vertexOutputName = "output.position" ) {
+		#if (eval || heaps_webgl_prelinked)
 		var key = haxe.Json.stringify(([vertexOutputName, [for( v in vars ) encodeOutput(v)]] : Array<Dynamic>));
 		var shader = linkShaders.get(key);
 		if( shader != null )
@@ -121,8 +122,16 @@ class Cache {
 		var fragmentKey = [for( v in vars ) Std.string(v)].join(",");
 		// Retain the default output names used in existing desktop shader caches.
 		var s = createLinkShader(vertexOutputName == "output.position" ? fragmentKey : key, vars, vertexOutputName);
-		#if (sys || heaps_webgl_prelinked)
 		@:privateAccess s.webKey = "output:" + key;
+		#else
+		var key = outputKey(vars, vertexOutputName);
+		var shader = linkShaders.get(key);
+		if( shader != null )
+			return shader;
+
+		var fragmentKey = [for( v in vars ) Std.string(v)].join(",");
+		// Retain the default output names used in existing desktop shader caches.
+		var s = createLinkShader(vertexOutputName == "output.position" ? fragmentKey : key, vars, vertexOutputName);
 		#end
 		shader = std.Type.createEmptyInstance(Shader);
 		@:privateAccess shader.shader = s;
@@ -134,6 +143,7 @@ class Cache {
 		return shader;
 	}
 
+	#if (eval || heaps_webgl_prelinked)
 	static function encodeOutput( output : Output ) : Array<Dynamic> {
 		var tag = output.getIndex();
 		return switch( output ) {
@@ -150,6 +160,56 @@ class Cache {
 			[tag, encodeOutput(inner), [for( c in components ) c.getIndex()]];
 		}
 	}
+	#else
+	static function outputKey( vars : Array<Output>, vertexOutputName : String ) : String {
+		var buf = new StringBuf();
+		buf.add(vertexOutputName.length);
+		buf.addChar(":".code);
+		buf.add(vertexOutputName);
+		for( v in vars ) {
+			buf.addChar(";".code);
+			writeOutputKey(buf, v);
+		}
+		return buf.toString();
+	}
+
+	static function writeOutputKey( buf : StringBuf, output : Output ) {
+		buf.add(output.getIndex());
+		switch( output ) {
+		case Value(name, size):
+			buf.addChar(":".code);
+			buf.add(name.length);
+			buf.addChar(":".code);
+			buf.add(name);
+			buf.addChar(":".code);
+			if( size != null )
+				buf.add(size);
+		case Const(value):
+			buf.addChar(":".code);
+			buf.add(value);
+		case Vec2(values) | Vec3(values) | Vec4(values):
+			buf.addChar("(".code);
+			for( i => v in values ) {
+				if( i > 0 ) buf.addChar(",".code);
+				writeOutputKey(buf, v);
+			}
+			buf.addChar(")".code);
+		case PackNormal(inner) | PackFloat(inner):
+			buf.addChar("(".code);
+			writeOutputKey(buf, inner);
+			buf.addChar(")".code);
+		case Swiz(inner, components):
+			buf.addChar("(".code);
+			writeOutputKey(buf, inner);
+			buf.addChar("|".code);
+			for( i => c in components ) {
+				if( i > 0 ) buf.addChar(",".code);
+				buf.add(c.getIndex());
+			}
+			buf.addChar(")".code);
+		}
+	}
+	#end
 
 	function createLinkShader( key : String, vars : Array<Output>, vertexOutputName ) : SharedShader {
 		var s = new hxsl.SharedShader("");
@@ -386,14 +446,20 @@ class Cache {
 	}
 
 	function compileRuntimeShader( shaders : hxsl.ShaderList, mode : LinkMode ) {
+		#if (eval || heaps_webgl_prelinked)
 		return compileShaderStack(shaders, mode);
 	}
 
 	function compileShaderStack( shaders : hxsl.ShaderList, mode : LinkMode, ?unrollLoops : Bool ) {
+		#end
 		var shaderDatas = [];
 		var index = 0;
 		for( s in shaders ) {
+			#if (eval || heaps_webgl_prelinked)
 			var i = @:privateAccess (unrollLoops == null ? s.instance : s.shader.makeInstance(s.constBits, unrollLoops));
+			#else
+			var i = @:privateAccess s.instance;
+			#end
 			shaderDatas.push( { inst : i, p : s.priority, index : index++ } );
 		}
 		shaderDatas.reverse(); // default is reverse order
