@@ -39,7 +39,7 @@ private class FixtureVertexLod extends hxsl.Shader {
 	};
 }
 
-#if sys
+#if (eval || (sys && heaps_webgl_prelinked))
 private class FixtureFragmentLod extends hxsl.Shader {
 	static var SRC = {
 		var pixelColor : Vec4;
@@ -129,7 +129,7 @@ class WebGLPrelinkedShaderTest #if js extends hxd.App2D #end {
 		return [Vec4([Const(0.000001), Const(0.125), Const(0.25), Const(1.0)])];
 	}
 
-	#if sys
+	#if (eval || (sys && heaps_webgl_prelinked))
 	static function bake( profile : WebShaderProfile, reverse : Bool, mipCopy : Bool ) {
 		if( reverse ) hxsl.Globals.allocID("preexisting.export.global");
 		var builder = new WebShaderLibraryBuilder();
@@ -398,6 +398,12 @@ class WebGLPrelinkedShaderTest #if js extends hxd.App2D #end {
 		check(output.compileShaders(globals, tileStack(stale)) != null, "Baked numeric output did not match in the browser");
 		#else
 		check(output.compileShaders(globals, stack) != null, "Dynamic build could not link an undeclared stack");
+		var cache = hxsl.Cache.get();
+		check(cache.getLinkShader([Value("output.color")]) != cache.getLinkShader([Value("output.color")], "other.position"),
+			"Distinct vertex output names collided in link shader cache");
+		var nestedA = cache.getLinkShader([Vec4([Vec3([Const(0.25), Const(0.5), Const(0.75)]), Const(1.0)])]);
+		var nestedB = cache.getLinkShader([Vec4([Vec3([Const(0.75), Const(0.5), Const(0.75)]), Const(1.0)])]);
+		check(nestedA != nestedB, "Nested constant outputs collided in link shader cache");
 		#end
 	}
 
