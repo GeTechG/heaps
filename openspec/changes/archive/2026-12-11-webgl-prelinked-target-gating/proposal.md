@@ -7,15 +7,15 @@ Ordinary HashLink (`-hl`) builds without `-D heaps_webgl_prelinked` currently co
 ## What Changes
 
 - Gate prelinked WebGL shader identity, output encoding, loop-unrolling override, and vertex GLSL input-name metadata behind `#if (eval || heaps_webgl_prelinked)` so ordinary native/HashLink builds without `-D heaps_webgl_prelinked` omit them and keep zero runtime source retention on `SharedShader`.
-- Gate `hxsl.WebShaderLibraryBuilder` behind `#if (eval || (sys && heaps_webgl_prelinked))` so offline baking continues to work on `eval` (`haxe ... --run ...`) with no extra defines, while compiled `sys` targets opt in explicitly via `-D heaps_webgl_prelinked`.
-- Extend the prelinked WebGL shader test suite to verify ordinary HashLink omission and compiled `sys` opt-in baking alongside existing `eval` baking and WebGL 1/2 browser checks.
+- Gate `hxsl.WebShaderLibraryBuilder` behind `#if (eval || (sys && heaps_webgl_prelinked))` so offline baking continues to work on `eval` (`haxe ... --run ...`) with no extra defines, while HashLink builds opt in explicitly via `-D heaps_webgl_prelinked`.
+- Extend the prelinked WebGL shader test suite to verify ordinary HashLink omission and HashLink opt-in baking alongside existing `eval` baking and WebGL 1/2 browser checks.
 
 ## Capabilities
 
 ### New Capabilities
 
 ### Modified Capabilities
-- `webgl-2d-prelinked-shaders`: Specify that ordinary native builds without `-D heaps_webgl_prelinked` omit prelinked WebGL shader identity, baking, and output-encoding helpers, while offline baking works on `eval` without extra defines and on compiled `sys` targets when `-D heaps_webgl_prelinked` is set.
+- `webgl-2d-prelinked-shaders`: Specify that ordinary native builds without `-D heaps_webgl_prelinked` omit prelinked WebGL shader identity, baking, and output-encoding helpers, while offline baking works on `eval` without extra defines and on HashLink builds when `-D heaps_webgl_prelinked` is set.
 
 ## Impact
 

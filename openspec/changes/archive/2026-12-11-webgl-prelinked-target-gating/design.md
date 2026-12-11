@@ -22,7 +22,7 @@ Meanwhile, `h2d/RenderContext.hx`, `h3d/impl/GlDriver.hx`, and `h3d/pass/OutputS
 
 1. **Gate identity, output encoding, loop-unrolling override, and `glInputNames` with `#if (eval || heaps_webgl_prelinked)`**
    - In `hxsl/SharedShader.hx`: guard `webSource`, `webKey`, `webSource = src`, `getWebKey()`, `applyChanges()` re-serialization, and the optional `?unrollLoops` parameter/branch in `makeInstance()`.
-   - In `hxsl/Cache.hx`: guard `encodeOutput()`, the JSON-encoded output key + `s.webKey` assignment in `getLinkShader()`, and `compileShaderStack()`. In the `#else` branch of `getLinkShader()`, compute the link cache key from `[for( v in vars ) Std.string(v)].join(",")` (preserving exact default desktop cache names when `vertexOutputName == "output.position"`, and prepending `vertexOutputName + ";"` when a non-default vertex output name is requested so distinct vertex outputs never collide).
+   - In `hxsl/Cache.hx`: guard `encodeOutput()`, the JSON-encoded output key + `s.webKey` assignment in `getLinkShader()`, and `compileShaderStack()`. In the `#else` branch of `getLinkShader()`, compute a lossless structural in-memory lookup key (`outputKey` / `writeOutputKey` via `StringBuf`) so deeply nested `Output` constants never collide when `Std.string` truncates on JS, while preserving exact legacy `fragmentKey` linker names for `createLinkShader` when `vertexOutputName == "output.position"`.
    - In `hxsl/RuntimeShader.hx`: guard `RuntimeShaderData.glInputNames`.
    - Alternative considered: relying on `-dce full`. Rejected because Heaps and HashLink apps default to `-dce std`, and even under `-dce full`, `SharedShader.new` writes `webSource` and `Cache.getLinkShader` calls `encodeOutput` unconditionally so DCE cannot eliminate them.
 
